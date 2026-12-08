@@ -435,8 +435,7 @@ svg {
 .history-page {
   max-width: 1180px;
 }
-.history-heading,
-.history-detail-heading {
+.history-heading {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -449,8 +448,7 @@ svg {
   align-items: stretch;
   gap: 30px;
 }
-.history-heading h1,
-.history-detail-heading h1 {
+.history-heading h1 {
   margin-bottom: 8px;
 }
 .history-search {
@@ -499,7 +497,7 @@ svg {
   gap: 24px;
   justify-content: start;
 }
-.history-folder {
+.history-entry {
   min-width: 0;
   position: relative;
   border: 1px solid var(--fog-200);
@@ -507,64 +505,52 @@ svg {
   overflow: hidden;
   background: #fff;
   box-shadow: 0 8px 24px rgb(18 43 76 / 8%);
-  transition:
-    transform 0.16s ease,
-    box-shadow 0.16s ease;
 }
-.history-folder:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 14px 32px rgb(18 43 76 / 13%);
-}
-.history-folder-main {
+.history-entry-main {
   width: 100%;
   padding: 0;
-  border: 0;
-  background: transparent;
   text-align: left;
-  cursor: pointer;
 }
-.history-record-main {
-  cursor: default;
-}
-.history-folder-preview {
+.history-entry-preview {
   height: 126px;
   display: grid;
   place-items: center;
   align-content: center;
   gap: 10px;
-  background: linear-gradient(145deg, var(--navy-50), #fff);
-  color: var(--navy-700);
+  background: linear-gradient(145deg, #edf7f7, #fff);
+  color: var(--teal-900);
 }
-.history-folder-preview svg {
+.history-entry-preview svg {
   width: 34px;
   height: 34px;
 }
-.history-folder-preview span {
+.history-entry-preview span {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.16em;
 }
-.history-folder-copy {
+.history-entry-copy {
   display: block;
   padding: 18px 18px 12px;
 }
-.history-folder-copy strong,
-.history-folder-copy small {
+.history-entry-copy small {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.history-folder-copy strong {
+.history-entry-copy strong {
+  display: block;
   padding-right: 28px;
   font-size: 17px;
   color: var(--ink-900);
+  overflow-wrap: anywhere;
 }
-.history-folder-copy small {
+.history-entry-copy small {
   margin-top: 5px;
   color: var(--ink-500);
 }
-.history-folder-copy > span {
+.history-entry-copy > span {
   margin-top: 14px;
   display: flex;
   align-items: center;
@@ -572,10 +558,10 @@ svg {
   color: var(--ink-500);
   font-size: 13px;
 }
-.history-folder-copy > span svg {
+.history-entry-copy > span svg {
   width: 15px;
 }
-.history-folder-main > b {
+.history-entry-main > b {
   display: block;
   padding: 12px 18px;
   background: var(--navy-900);
@@ -603,29 +589,6 @@ svg {
 }
 .history-delete svg {
   width: 17px;
-}
-.history-back {
-  margin-bottom: 20px;
-  padding: 0;
-  border: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: transparent;
-  color: var(--navy-700);
-  font-weight: 700;
-  cursor: pointer;
-}
-.history-back svg {
-  width: 19px;
-}
-.history-record-grid {
-  grid-template-columns: repeat(auto-fill, 228px);
-  justify-content: start;
-}
-.history-record .history-folder-preview {
-  background: linear-gradient(145deg, #edf7f7, #fff);
-  color: var(--teal-900);
 }
 .history-empty {
   padding: 56px 24px;
@@ -677,22 +640,16 @@ svg {
   background: var(--fog-50);
 }
 @media (max-width: 900px) {
-  .history-grid,
-  .history-record-grid {
+  .history-grid {
     grid-template-columns: repeat(auto-fill, 228px);
   }
 }
 @media (max-width: 560px) {
-  .history-grid,
-  .history-record-grid {
+  .history-grid {
     grid-template-columns: minmax(0, 228px);
   }
   .history-surface {
     padding: 18px;
-  }
-  .history-detail-heading {
-    align-items: flex-start;
-    flex-direction: column;
   }
 }
 .login-page {

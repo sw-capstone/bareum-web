@@ -30,19 +30,13 @@ import { UploadPage } from '../features/upload/UploadPage';
 import { AnalysisPage, FailedPage } from '../features/analysis/AnalysisPage';
 import { ResultPage } from '../features/result/ResultPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
-import {
-  AnalysisHistoryPage,
-  LoginManagementPage,
-  ReportAnalysisHistoryPage,
-} from '../features/account/AccountPages';
+import { AnalysisHistoryPage, LoginManagementPage } from '../features/account/AccountPages';
 import {
   getRecentAnalysis,
   getAnalysisRecords,
   completeAnalysis,
   deleteAnalysisRecord,
-  deleteAnalysisReport,
   ensureAnalysisHistoryDemo,
-  groupAnalysisRecords,
   RECENT_ANALYSIS_EVENT,
   setRecentAnalysis,
   type RecentAnalysis,
@@ -295,33 +289,13 @@ function LoginManagementRoute() {
   return <LoginManagementPage onBack={() => navigate(destination, { replace: true })} />;
 }
 function HistoryRoute() {
-  const navigate = useNavigate();
   const [records, setRecords] = useState(() => {
     ensureAnalysisHistoryDemo();
     return getAnalysisRecords();
   });
-  const folders = groupAnalysisRecords(records);
   return (
     <AnalysisHistoryPage
-      folders={folders}
-      onOpen={(folder) => navigate(`/history/${folder.id}`)}
-      onDelete={(folder) => {
-        deleteAnalysisReport(folder.id);
-        setRecords(getAnalysisRecords());
-      }}
-    />
-  );
-}
-function ReportHistoryRoute() {
-  const navigate = useNavigate();
-  const { reportId = '' } = useParams();
-  const [records, setRecords] = useState(() => getAnalysisRecords());
-  const folder = groupAnalysisRecords(records).find((item) => item.id === reportId);
-  if (!folder) return <Navigate to="/history" replace />;
-  return (
-    <ReportAnalysisHistoryPage
-      folder={folder}
-      onBack={() => navigate('/history')}
+      records={records}
       onDelete={(record) => {
         deleteAnalysisRecord(record.id);
         setRecords(getAnalysisRecords());
@@ -357,7 +331,7 @@ export function AppRouter() {
         <Route path="/settings" element={<SettingsRoute />} />
         <Route path="/settings/login-management" element={<LoginManagementRoute />} />
         <Route path="/history" element={<HistoryRoute />} />
-        <Route path="/history/:reportId" element={<ReportHistoryRoute />} />
+        <Route path="/history/:reportId" element={<Navigate to="/history" replace />} />
         <Route path="/analyses/:id" element={<AnalysisRoute />} />
         <Route path="/analyses/:id/failed" element={<FailureRoute />} />
         <Route path="/analyses/:id/result" element={<ResultRoute />} />

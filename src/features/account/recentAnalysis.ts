@@ -8,14 +8,7 @@ export type AnalysisRecord = {
   title: string;
   filename: string;
   completedAt: string;
-};
-
-export type AnalysisReportFolder = {
-  id: string;
-  title: string;
-  filename: string;
-  records: AnalysisRecord[];
-  latestCompletedAt: string;
+  displayTitle?: string;
 };
 
 const STORAGE_KEY = 'bareum:recent-analysis';
@@ -56,7 +49,7 @@ export function getAnalysisRecords(): AnalysisRecord[] {
     const value = sessionStorage.getItem(RECORDS_KEY);
     const parsed: unknown = value ? JSON.parse(value) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    const records = parsed.filter(
       (record): record is AnalysisRecord =>
         typeof record === 'object' &&
         record !== null &&
@@ -65,6 +58,10 @@ export function getAnalysisRecords(): AnalysisRecord[] {
         typeof record.filename === 'string' &&
         typeof record.completedAt === 'string',
     );
+    const namedRecords = nameAnalysisRecords(records);
+    if (namedRecords.some((record, index) => record.displayTitle !== records[index].displayTitle))
+      sessionStorage.setItem(RECORDS_KEY, JSON.stringify(namedRecords));
+    return namedRecords;
   } catch {
     return [];
   }
@@ -76,7 +73,12 @@ export function ensureAnalysisHistoryDemo() {
     saveAnalysisRecords(
       existingRecords.map((record) =>
         record.id.startsWith('saved-report-demo-')
-          ? { ...record, title: '갯벌축제 계획 보고서', filename: '갯벌축제 계획 보고서.pdf' }
+          ? {
+              ...record,
+              title: '갯벌축제 계획 보고서',
+              filename: '갯벌축제 계획 보고서.pdf',
+              displayTitle: undefined,
+            }
           : record,
       ),
     );
@@ -111,48 +113,60 @@ export function ensureAnalysisHistoryDemo() {
 export function completeAnalysis(record: AnalysisRecord) {
   const existing = getAnalysisRecords();
   if (existing.some((item) => item.id === record.id)) return;
-  const records = existing;
-  sessionStorage.setItem(RECORDS_KEY, JSON.stringify([record, ...records]));
+  const namedRecord = nameAnalysisRecords([...existing, record]).find(
+    (item) => item.id === record.id,
+  );
+  if (!namedRecord) return;
+  sessionStorage.setItem(RECORDS_KEY, JSON.stringify([namedRecord, ...existing]));
   setRecentAnalysis({ id: record.id, status: 'result' });
   window.dispatchEvent(new Event(RECENT_ANALYSIS_EVENT));
 }
 
-function hashReport(value: string) {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash).toString(36);
-}
-
-export function getAnalysisReportId(record: Pick<AnalysisRecord, 'title' | 'filename'>) {
-  return `report-${hashReport(`${record.title.trim()}::${record.filename.trim()}`)}`;
-}
-
-export function groupAnalysisRecords(records: AnalysisRecord[]): AnalysisReportFolder[] {
-  const folders = new Map<string, AnalysisReportFolder>();
-  [...records]
-    .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))
-    .forEach((record) => {
-      const id = getAnalysisReportId(record);
-      const folder = folders.get(id);
-      if (folder) {
-        folder.records.push(record);
-        return;
-      }
-      folders.set(id, {
-        id,
-        title: getReportDisplayName(record.filename),
-        filename: record.filename,
-        records: [record],
-        latestCompletedAt: record.completedAt,
-      });
-    });
-  return [...folders.values()];
-}
-
 export function getReportDisplayName(filename: string) {
-  return filename.replace(/\.[^.]+$/, '');
+  return filename.replace(/\.(?:pdf|hwp|hwpx|doc|docx|txt)$/i, '');
+}
+
+function nameAnalysisRecords(records: AnalysisRecord[]) {
+  const usedNames = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  const namedRecords = [...records];
+  const oldestFirst = namedRecords
+    .map((record, index) => ({ record, index }))
+    .sort(
+      (a, b) =>
+        Date.parse(a.record.completedAt) - Date.parse(b.record.completedAt) || a.index - b.index,
+    );
+
+  for (const { record, index } of oldestFirst) {
+    const baseName =
+      getReportDisplayName(record.title).trim() ||
+      getReportDisplayName(record.filename).trim() ||
+      '분석 보고서';
+    let displayTitle = record.displayTitle?.trim();
+    if (displayTitle && !usedNames.has(displayTitle)) {
+      const suffixText =
+        displayTitle.startsWith(`${baseName} (`) && displayTitle.endsWith(')')
+          ? displayTitle.slice(baseName.length + 2, -1)
+          : '';
+      const suffix = displayTitle === baseName ? 0 : Number(suffixText);
+      if (displayTitle === baseName || (suffixText && Number.isInteger(suffix) && suffix > 0)) {
+        nextSuffix.set(baseName, Math.max(nextSuffix.get(baseName) ?? 0, suffix + 1));
+      }
+    } else {
+      let suffix = nextSuffix.get(baseName) ?? 0;
+      displayTitle = suffix === 0 ? baseName : `${baseName} (${suffix})`;
+      while (usedNames.has(displayTitle)) {
+        suffix += 1;
+        displayTitle = `${baseName} (${suffix})`;
+      }
+      nextSuffix.set(baseName, suffix + 1);
+    }
+    usedNames.add(displayTitle);
+    if (record.displayTitle !== displayTitle) {
+      namedRecords[index] = { ...record, displayTitle };
+    }
+  }
+  return namedRecords;
 }
 
 function saveAnalysisRecords(records: AnalysisRecord[]) {
@@ -162,12 +176,6 @@ function saveAnalysisRecords(records: AnalysisRecord[]) {
 
 export function deleteAnalysisRecord(id: string) {
   saveAnalysisRecords(getAnalysisRecords().filter((record) => record.id !== id));
-}
-
-export function deleteAnalysisReport(reportId: string) {
-  saveAnalysisRecords(
-    getAnalysisRecords().filter((record) => getAnalysisReportId(record) !== reportId),
-  );
 }
 
 export function isAnalysisCompleted(id: string) {
