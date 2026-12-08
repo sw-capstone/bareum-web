@@ -1,20 +1,19 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
-  CalendarDays,
   CheckCircle2,
   Clock3,
   ExternalLink,
   FileCheck2,
-  FileText,
-  FolderOpen,
   Search,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { Button, Modal } from '../../components/ui';
-import type { AnalysisRecord, AnalysisReportFolder } from './recentAnalysis';
+import { getReportDisplayName, type AnalysisRecord } from './recentAnalysis';
+
+const recordName = (record: AnalysisRecord) =>
+  record.displayTitle ?? getReportDisplayName(record.title);
 
 export function LoginManagementPage({ onBack }: { onBack: () => void }) {
   return (
@@ -43,23 +42,24 @@ export function LoginManagementPage({ onBack }: { onBack: () => void }) {
 }
 
 export function AnalysisHistoryPage({
-  folders,
-  onOpen,
+  records,
   onDelete,
 }: {
-  folders: AnalysisReportFolder[];
-  onOpen: (folder: AnalysisReportFolder) => void;
-  onDelete: (folder: AnalysisReportFolder) => void;
+  records: AnalysisRecord[];
+  onDelete: (record: AnalysisRecord) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [pendingDelete, setPendingDelete] = useState<AnalysisReportFolder | null>(null);
-  const filteredFolders = useMemo(() => {
+  const [pendingDelete, setPendingDelete] = useState<AnalysisRecord | null>(null);
+  const filteredRecords = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase('ko-KR');
-    if (!keyword) return folders;
-    return folders.filter((folder) =>
-      `${folder.title} ${folder.filename}`.toLocaleLowerCase('ko-KR').includes(keyword),
-    );
-  }, [folders, query]);
+    return [...records]
+      .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))
+      .filter(
+        (record) =>
+          !keyword ||
+          `${recordName(record)} ${record.filename}`.toLocaleLowerCase('ko-KR').includes(keyword),
+      );
+  }, [records, query]);
 
   return (
     <main className="page account-page history-page">
@@ -78,31 +78,32 @@ export function AnalysisHistoryPage({
         </label>
       </div>
       <section className="history-surface" aria-live="polite">
-        {filteredFolders.length ? (
+        {filteredRecords.length ? (
           <div className="history-grid">
-            {filteredFolders.map((folder) => (
-              <article className="history-folder" key={folder.id}>
+            {filteredRecords.map((record) => (
+              <article className="history-entry" key={record.id}>
                 <button
                   className="history-delete"
-                  aria-label={`${folder.title} 기록 삭제`}
-                  onClick={() => setPendingDelete(folder)}
+                  aria-label={`${recordName(record)} 기록 삭제`}
+                  onClick={() => setPendingDelete(record)}
                 >
                   <Trash2 />
                 </button>
-                <button className="history-folder-main" onClick={() => onOpen(folder)}>
-                  <span className="history-folder-preview">
-                    <FileText />
-                    <span>BAREUM</span>
+                <div className="history-entry-main">
+                  <span className="history-entry-preview">
+                    <FileCheck2 />
+                    <span>RESULT</span>
                   </span>
-                  <span className="history-folder-copy">
-                    <strong>{folder.title}</strong>
-                    <small>{folder.filename}</small>
+                  <span className="history-entry-copy">
+                    <strong title={recordName(record)}>{recordName(record)}</strong>
+                    <small title={record.filename}>{record.filename}</small>
                     <span>
-                      <FolderOpen /> 분석 기록 {folder.records.length}건
+                      <CheckCircle2 /> {formatHistoryDate(record.completedAt)} ·{' '}
+                      {formatHistoryTime(record.completedAt)}
                     </span>
                   </span>
-                  <b>기록 열기</b>
-                </button>
+                  <b>결과 리포트</b>
+                </div>
               </article>
             ))}
           </div>
@@ -120,80 +121,8 @@ export function AnalysisHistoryPage({
       </section>
       {pendingDelete && (
         <DeleteHistoryModal
-          title="보고서 기록을 삭제하시겠습니까?"
-          description="이 보고서에 저장된 모든 분석 기록이 삭제되며 복구할 수 없습니다."
-          onClose={() => setPendingDelete(null)}
-          onConfirm={() => {
-            onDelete(pendingDelete);
-            setPendingDelete(null);
-          }}
-        />
-      )}
-    </main>
-  );
-}
-
-export function ReportAnalysisHistoryPage({
-  folder,
-  onBack,
-  onDelete,
-}: {
-  folder: AnalysisReportFolder;
-  onBack: () => void;
-  onDelete: (record: AnalysisRecord) => void;
-}) {
-  const [pendingDelete, setPendingDelete] = useState<AnalysisRecord | null>(null);
-  return (
-    <main className="page account-page history-page">
-      <button className="history-back" onClick={onBack}>
-        <ArrowLeft /> 보고서 목록으로
-      </button>
-      <div className="page-heading history-detail-heading">
-        <div>
-          <h1>{folder.title}</h1>
-        </div>
-      </div>
-      <section className="history-surface">
-        {folder.records.length ? (
-          <div className="history-grid history-record-grid">
-            {folder.records.map((record, index) => (
-              <article className="history-folder history-record" key={record.id}>
-                <button
-                  className="history-delete"
-                  aria-label={`${formatHistoryDate(record.completedAt)} 분석 기록 삭제`}
-                  onClick={() => setPendingDelete(record)}
-                >
-                  <Trash2 />
-                </button>
-                <div className="history-folder-main history-record-main">
-                  <span className="history-folder-preview">
-                    <FileCheck2 />
-                    <span>RESULT {String(folder.records.length - index).padStart(2, '0')}</span>
-                  </span>
-                  <span className="history-folder-copy">
-                    <strong>{formatHistoryDate(record.completedAt)}</strong>
-                    <small>{formatHistoryTime(record.completedAt)} 저장</small>
-                    <span>
-                      <CheckCircle2 /> 결과 리포트 저장 완료
-                    </span>
-                  </span>
-                  <b>저장된 결과 보고서</b>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="history-empty">
-            <CalendarDays />
-            <h2>남아 있는 분석 기록이 없습니다</h2>
-            <p>보고서 목록으로 돌아가 다른 보고서 기록을 확인해 주세요.</p>
-          </div>
-        )}
-      </section>
-      {pendingDelete && (
-        <DeleteHistoryModal
           title="분석 기록을 삭제하시겠습니까?"
-          description="선택한 분석 기록은 삭제 후 복구할 수 없습니다."
+          description="선택한 결과 리포트 한 건이 삭제되며 복구할 수 없습니다."
           onClose={() => setPendingDelete(null)}
           onConfirm={() => {
             onDelete(pendingDelete);
