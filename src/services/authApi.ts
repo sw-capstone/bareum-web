@@ -40,7 +40,7 @@ export type SignupRequest = {
 async function fetchCurrentUser(signal?: AbortSignal): Promise<User> {
   const data = await request<unknown>('/auth/me', {}, signal, { auth: 'required' });
   const user = currentUserSchema.parse(data);
-  return { name: user.name, email: user.email };
+  return { name: user.name, email: user.email, hasPassword: user.hasPassword };
 }
 
 const wait = (ms: number, signal?: AbortSignal) =>
@@ -73,22 +73,20 @@ function throwIfDeliveryFailed(status: 'PENDING' | 'SENT' | 'FAILED' | 'CANCELLE
 }
 
 function serverPurpose(purpose: VerificationPurpose): ServerVerificationPurpose {
-  if (purpose === 'password-change') {
-    throw new ApiError(
-      '비밀번호 변경 인증 API는 아직 서버에 준비되지 않았습니다.',
-      503,
-      'FEATURE_NOT_AVAILABLE',
-    );
-  }
   return purpose === 'signup' ? 'SIGNUP' : 'PASSWORD_RESET';
 }
 
-async function waitForVerificationDelivery(requestId: string, signal?: AbortSignal) {
+async function waitForVerificationDelivery(
+  requestId: string,
+  purpose: VerificationPurpose,
+  signal?: AbortSignal,
+) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const data = await request<unknown>(
       `/auth/email-verification/deliveries/${encodeURIComponent(requestId)}`,
       { cache: 'no-store' },
       signal,
+      { auth: purpose === 'password-change' ? 'required' : 'none' },
     );
     const delivery = verificationDeliverySchema.parse(data);
     if (delivery.status === 'SENT') return delivery;
@@ -109,17 +107,22 @@ async function requestVerification(
   signal?: AbortSignal,
 ) {
   const data = await request<unknown>(
-    `/auth/email-verification${resend ? '/resend' : ''}`,
+    purpose === 'password-change'
+      ? `/auth/password/email-verification${resend ? '/resend' : ''}`
+      : `/auth/email-verification${resend ? '/resend' : ''}`,
     {
       method: 'POST',
-      body: JSON.stringify({ email, purpose: serverPurpose(purpose) }),
+      ...(purpose === 'password-change'
+        ? {}
+        : { body: JSON.stringify({ email, purpose: serverPurpose(purpose) }) }),
     },
     signal,
+    { auth: purpose === 'password-change' ? 'required' : 'none' },
   );
   const delivery = verificationDeliverySchema.parse(data);
   if (delivery.status === 'SENT') return delivery;
   throwIfDeliveryFailed(delivery.status);
-  return waitForVerificationDelivery(delivery.requestId, signal);
+  return waitForVerificationDelivery(delivery.requestId, purpose, signal);
 }
 
 async function mockSendVerification(
@@ -131,7 +134,7 @@ async function mockSendVerification(
   if (purpose === 'signup' && isRegisteredEmail(email)) {
     throw new ApiError('이미 가입된 이메일입니다.', 409, 'EMAIL_ALREADY_REGISTERED');
   }
-  if (purpose !== 'signup' && !isRegisteredEmail(email)) {
+  if (purpose === 'password-reset' && !isRegisteredEmail(email)) {
     throw new ApiError('가입되어 있지 않은 이메일입니다.', 404, 'EMAIL_NOT_REGISTERED');
   }
   return { expiresIn: 300, devCode: MOCK_VERIFICATION_CODE };
@@ -139,6 +142,23 @@ async function mockSendVerification(
 
 export const authApi = {
   currentUser: fetchCurrentUser,
+
+  async updateName(name: string, signal?: AbortSignal): Promise<User> {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 255) {
+      throw new ApiError('이름은 1자 이상 255자 이하로 입력해 주세요.', 400, 'INVALID_NAME');
+    }
+    await request<void>(
+      '/members/me/name',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ name: trimmed }),
+      },
+      signal,
+      { auth: 'required' },
+    );
+    return fetchCurrentUser(signal);
+  },
 
   async restoreSession(): Promise<User> {
     await renewAccessToken();
@@ -164,7 +184,7 @@ export const authApi = {
     if (!env.hasApiCapability('auth-session')) {
       await wait(150, signal);
       registerEmail(input.email);
-      return { name: '박바름', email: input.email };
+      return { name: '박바름', email: input.email, hasPassword: true };
     }
     const data = await request<unknown>(
       '/auth/login/email',
@@ -292,12 +312,19 @@ export const authApi = {
     }
 
     const data = await request<unknown>(
-      '/auth/email-verification/code',
+      purpose === 'password-change'
+        ? '/auth/password/email-verification/code'
+        : '/auth/email-verification/code',
       {
         method: 'POST',
-        body: JSON.stringify({ email, code, purpose: serverPurpose(purpose) }),
+        body: JSON.stringify(
+          purpose === 'password-change'
+            ? { code }
+            : { email, code, purpose: serverPurpose(purpose) },
+        ),
       },
       signal,
+      { auth: purpose === 'password-change' ? 'required' : 'none' },
     );
     const parsed = verifyEmailResponseSchema.parse(data);
     return { email, verificationToken: parsed.verificationToken, verifiedAt: Date.now() };
@@ -325,17 +352,19 @@ export const authApi = {
     input: { email: string; password: string; verificationToken: string },
     signal?: AbortSignal,
   ) {
-    if (env.useMockApi) {
+    if (!env.hasApiCapability('auth-session')) {
       await wait(150, signal);
       return;
     }
     await request<void>(
-      '/auth/password-reset',
+      '/auth/password/reset',
       {
-        method: 'POST',
+        method: 'PATCH',
+        credentials: 'include',
         body: JSON.stringify(input),
       },
       signal,
+      { auth: 'none' },
     );
   },
 
@@ -343,17 +372,19 @@ export const authApi = {
     input: { password: string; verificationToken: string },
     signal?: AbortSignal,
   ) {
-    if (env.useMockApi) {
+    if (!env.hasApiCapability('auth-session')) {
       await wait(150, signal);
       return;
     }
     await request<void>(
-      '/account/password',
+      '/auth/password',
       {
         method: 'PATCH',
+        credentials: 'include',
         body: JSON.stringify(input),
       },
       signal,
+      { auth: 'required' },
     );
   },
 };

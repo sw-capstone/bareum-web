@@ -4,8 +4,15 @@ const documentNameSchema = z.string().transform((name) => name.normalize('NFC'))
 
 export const severitySchema = z.enum(['high', 'medium', 'low', 'pending']);
 export const issueStatusSchema = z.enum(['open', 'resolved', 'ignored']);
-export const userSchema = z.object({ name: z.string().min(1), email: z.string().email() });
-export const currentUserSchema = userSchema.extend({ memberId: z.number().int().positive() });
+export const userSchema = z.object({
+  name: z.string().min(1),
+  email: z.string().email(),
+  hasPassword: z.boolean().optional(),
+});
+export const currentUserSchema = userSchema.extend({
+  memberId: z.number().int().positive(),
+  hasPassword: z.boolean(),
+});
 export const loginTokenSchema = z.object({
   accessToken: z.string().min(1),
   tokenType: z.literal('Bearer'),

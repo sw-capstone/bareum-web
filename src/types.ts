@@ -12,6 +12,7 @@ export type IssueStatus = 'open' | 'resolved' | 'ignored';
 export interface User {
   name: string;
   email: string;
+  hasPassword?: boolean;
 }
 export interface Evidence {
   source: string;

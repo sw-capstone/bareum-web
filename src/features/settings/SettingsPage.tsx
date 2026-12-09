@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, KeyRound, Link2, ShieldCheck } from 'lucide-react';
 import { Button } from '../../components/ui';
 import { useSession } from '../../contexts/session';
@@ -11,17 +11,16 @@ import { isValidPassword } from '../auth/authValidation';
 
 type SettingsPageProps = {
   onBack: () => void;
-  // The server callback can replace the temporary local-only name update once available.
   onSaveName?: (name: string) => Promise<User>;
   onSavePassword?: (input: { password: string; verificationToken: string }) => Promise<void>;
   hasPassword?: boolean;
   onPasswordChanged?: () => void;
-  onGoToLogin?: () => void;
 };
 
 function actionError(cause: unknown, fallback: string) {
   if (cause instanceof ApiError) {
     if (cause.status === 401) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
+    if (cause.code === 'AUTH-0031') return '현재 비밀번호와 다른 비밀번호를 입력해 주세요.';
     return cause.message || fallback;
   }
   return fallback;
@@ -33,7 +32,6 @@ export function SettingsPage({
   onSavePassword,
   hasPassword,
   onPasswordChanged,
-  onGoToLogin,
 }: SettingsPageProps) {
   const { user, login } = useSession();
   const [editingName, setEditingName] = useState(false);
@@ -48,6 +46,7 @@ export function SettingsPage({
   const [passwordError, setPasswordError] = useState('');
   const [passwordMessage, setPasswordMessage] = useState('');
   const [passwordChanged, setPasswordChanged] = useState(false);
+  const [verificationKey, setVerificationKey] = useState(0);
   const passwordEnabled = hasPassword === true && Boolean(onSavePassword);
   const canSavePassword =
     passwordEnabled &&
@@ -56,20 +55,14 @@ export function SettingsPage({
     password === confirmation &&
     !passwordSaving;
 
-  useEffect(() => {
-    if (!passwordChanged || !onGoToLogin) return;
-    const timer = window.setTimeout(onGoToLogin, 3000);
-    return () => window.clearTimeout(timer);
-  }, [passwordChanged, onGoToLogin]);
-
   const saveName = async () => {
     const trimmed = name.trim();
-    if (!user || !trimmed || nameSaving) return;
+    if (!user || !onSaveName || !trimmed || trimmed.length > 255 || nameSaving) return;
     setNameSaving(true);
     setNameError('');
     setNameMessage('');
     try {
-      const updated = onSaveName ? await onSaveName(trimmed) : { ...user, name: trimmed };
+      const updated = await onSaveName(trimmed);
       login(updated);
       setName(updated.name);
       setEditingName(false);
@@ -92,6 +85,15 @@ export function SettingsPage({
       setConfirmation('');
       onPasswordChanged?.();
     } catch (cause) {
+      if (cause instanceof ApiError && (cause.code === 'AUTH-0007' || cause.code === 'AUTH-0013')) {
+        setVerifiedEmail(null);
+        setPassword('');
+        setConfirmation('');
+        setVerificationKey((key) => key + 1);
+        setPasswordMessage('');
+        setPasswordError('이메일 인증이 만료되었거나 유효하지 않습니다. 다시 인증해 주세요.');
+        return;
+      }
       setPasswordError(actionError(cause, '비밀번호를 변경하지 못했습니다. 다시 시도해 주세요.'));
     } finally {
       setPasswordSaving(false);
@@ -125,7 +127,7 @@ export function SettingsPage({
               <input
                 value={editingName ? name : user.name}
                 disabled={!editingName || nameSaving}
-                maxLength={50}
+                maxLength={255}
                 onChange={(event) => {
                   setName(event.target.value);
                   setNameError('');
@@ -146,7 +148,10 @@ export function SettingsPage({
                   >
                     취소
                   </Button>
-                  <Button disabled={!name.trim() || nameSaving} onClick={saveName}>
+                  <Button
+                    disabled={!name.trim() || name.trim().length > 255 || nameSaving || !onSaveName}
+                    onClick={saveName}
+                  >
                     {nameSaving ? '저장 중' : '저장하기'}
                   </Button>
                 </>
@@ -188,7 +193,6 @@ export function SettingsPage({
           </span>
           <div>
             <h2>간편 로그인</h2>
-            <p>Google 계정 연결 기능은 준비 중입니다.</p>
           </div>
         </div>
         <div className="settings-action-row">
@@ -219,6 +223,7 @@ export function SettingsPage({
           <>
             <div className="settings-password-flow">
               <EmailVerification
+                key={verificationKey}
                 mode="change-password"
                 initialEmail={user.email}
                 emailLocked
@@ -228,6 +233,10 @@ export function SettingsPage({
                 onVerified={(result) => {
                   setVerifiedEmail(result);
                   setPasswordMessage('본인 인증이 완료되었습니다. 새 비밀번호를 입력해 주세요.');
+                }}
+                onReset={() => {
+                  setVerifiedEmail(null);
+                  setPasswordMessage('');
                 }}
               />
               <div className={`settings-new-password ${verifiedEmail ? 'is-active' : ''}`}>
@@ -259,20 +268,6 @@ export function SettingsPage({
           </>
         )}
       </section>
-
-      {passwordChanged && (
-        <div
-          className="settings-success-backdrop"
-          role="alertdialog"
-          aria-modal="true"
-          aria-label="비밀번호 변경 완료"
-        >
-          <div className="settings-success-card" role="status">
-            <h2>비밀번호가 변경되었습니다. 다시 로그인해 주세요.</h2>
-            <p>3초 후 로그인 화면으로 이동합니다.</p>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

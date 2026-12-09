@@ -23,6 +23,7 @@ import {
 } from '../hooks/useAnalysis';
 import type { Screen } from '../types';
 import { LoginPage } from '../features/auth/LoginPage';
+import { PasswordResetPage } from '../features/auth/PasswordResetPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { TermsPage } from '../features/auth/TermsPage';
 import { useSignupFlow } from '../features/auth/signupFlow';
@@ -42,7 +43,7 @@ import {
   type RecentAnalysis,
 } from '../features/account/recentAnalysis';
 import { authApi } from '../services/authApi';
-import { ApiError } from '../services/httpClient';
+import { ApiError, clearAccessToken } from '../services/httpClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { clearAnalysisSession } from '../features/account/recentAnalysis';
 import type { AnalysisProgress } from '../services/contracts';
@@ -165,6 +166,7 @@ function LoginRoute() {
         navigate('/upload');
       }}
       onSignup={() => navigate('/signup')}
+      onForgotPassword={() => navigate('/forgot-password')}
     />
   );
 }
@@ -274,12 +276,43 @@ function FailureRoute() {
   );
 }
 function SettingsRoute() {
+  const { user, logout } = useSession();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const destination = from && !from.startsWith('/settings') ? from : '/upload';
 
-  return <SettingsPage onBack={() => navigate(destination, { replace: true })} />;
+  return (
+    <SettingsPage
+      onBack={() => navigate(destination, { replace: true })}
+      onSaveName={(name) => authApi.updateName(name)}
+      onSavePassword={(input) => authApi.changePassword(input)}
+      hasPassword={user?.hasPassword ?? true}
+      onPasswordChanged={() => {
+        clearAccessToken();
+        queryClient.clear();
+        clearAnalysisSession();
+        logout();
+        navigate('/password-changed', { replace: true });
+      }}
+    />
+  );
+}
+function PasswordChangedRoute() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 3000);
+    return () => window.clearTimeout(timer);
+  }, [navigate]);
+  return (
+    <div className="settings-success-backdrop" role="status">
+      <div className="settings-success-card">
+        <h2>비밀번호가 변경되었습니다. 다시 로그인해 주세요.</h2>
+        <p>3초 후 로그인 화면으로 이동합니다.</p>
+      </div>
+    </div>
+  );
 }
 function LoginManagementRoute() {
   const navigate = useNavigate();
@@ -325,7 +358,8 @@ export function AppRouter() {
       <Route path="/login" element={<LoginRoute />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/terms" element={<TermsPage />} />
-      <Route path="/forgot-password" element={<Navigate to="/login" replace />} />
+      <Route path="/forgot-password" element={<PasswordResetPage />} />
+      <Route path="/password-changed" element={<PasswordChangedRoute />} />
       <Route element={<RequireSession />}>
         <Route path="/upload" element={<UploadRoute />} />
         <Route path="/settings" element={<SettingsRoute />} />
