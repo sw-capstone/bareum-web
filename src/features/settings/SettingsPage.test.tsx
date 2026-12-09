@@ -28,7 +28,7 @@ function TestPage({
 describe('SettingsPage', () => {
   it('이름을 입력해 저장하면 기본 정보와 상단 메뉴 이름을 함께 바꾼다', async () => {
     const interaction = userEvent.setup();
-    render(<TestPage />);
+    render(<TestPage onSaveName={async (name) => ({ ...initialUser, name })} />);
 
     expect(screen.getByDisplayValue('박바름')).toBeDisabled();
     expect(screen.getByDisplayValue('name@gov.kr')).toBeDisabled();

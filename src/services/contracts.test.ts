@@ -64,7 +64,12 @@ describe('analysisProgressSchema', () => {
 describe('auth response schemas', () => {
   it('현재 사용자와 로그인 토큰을 서버 형식으로 검증한다', () => {
     expect(
-      currentUserSchema.parse({ memberId: 1, name: '박바름', email: 'name@gov.kr' }).email,
+      currentUserSchema.parse({
+        memberId: 1,
+        name: '박바름',
+        email: 'name@gov.kr',
+        hasPassword: true,
+      }).email,
     ).toBe('name@gov.kr');
     expect(
       loginTokenSchema.parse({

@@ -7,7 +7,7 @@ vi.mock('../config/env', () => ({
     googleClientId: 'client.apps.googleusercontent.com',
     googleIdentityConfigured: true,
     hasApiCapability: (capability: string) =>
-      ['email-availability', 'email-verification'].includes(capability),
+      ['email-availability', 'email-verification', 'auth-session'].includes(capability),
   },
 }));
 
@@ -97,13 +97,15 @@ describe('authApi live email foundation', () => {
     );
   });
 
-  it('아직 서버에 없는 비밀번호 변경 인증은 요청하지 않는다', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-
-    await expect(authApi.sendVerification('name@gov.kr', 'password-change')).rejects.toMatchObject({
-      code: 'FEATURE_NOT_AVAILABLE',
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
+  it('로그인 후 비밀번호 변경 인증은 본인 전용 주소로 빈 본문을 보낸다', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse({ requestId, status: 'SENT', expiresIn: 300 }, 202));
+    await authApi.sendVerification('name@gov.kr', 'password-change');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://api.example.com/api/v1/auth/password/email-verification',
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeUndefined();
   });
 
   it('발송 접수가 즉시 실패하면 상태를 추가 조회하지 않는다', async () => {
