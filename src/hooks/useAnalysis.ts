@@ -1,4 +1,6 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { env } from '../config/env';
+import type { AnalysisProgress } from '../services/contracts';
 import { analysisApi, type AnalysisRequest } from '../services/analysisApi';
 
 export const analysisKeys = {
@@ -21,14 +23,26 @@ export function useStartAnalysis() {
 }
 
 export function useAnalysisProgress(id: string) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: analysisKeys.progress(id),
-    queryFn: ({ signal }) => analysisApi.getProgress(id, signal),
+    queryFn: async ({ signal }) => {
+      const previous = queryClient.getQueryData<AnalysisProgress>(analysisKeys.progress(id));
+      const next = await analysisApi.getProgress(id, signal, previous?.version);
+      if (!next && !previous) throw new Error('분석 상태를 다시 조회해 주세요.');
+      return next ?? previous!;
+    },
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      ['completed', 'partial_failed', 'failed', 'canceled'].includes(query.state.data?.status ?? '')
+      ['completed', 'partial_failed', 'failed', 'canceled', 'report_failed'].includes(
+        query.state.data?.status ?? '',
+      )
         ? false
-        : 500,
+        : env.hasApiCapability('analysis')
+          ? 1
+          : 500,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
     retry: 2,
   });
 }
@@ -37,22 +51,6 @@ export function useCancelAnalysis() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => analysisApi.cancel(id),
-    onSuccess: (_, id) => queryClient.invalidateQueries({ queryKey: analysisKeys.progress(id) }),
-  });
-}
-
-export function usePauseAnalysis() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => analysisApi.pause(id),
-    onSuccess: (_, id) => queryClient.invalidateQueries({ queryKey: analysisKeys.progress(id) }),
-  });
-}
-
-export function useResumeAnalysis() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => analysisApi.resume(id),
     onSuccess: (_, id) => queryClient.invalidateQueries({ queryKey: analysisKeys.progress(id) }),
   });
 }

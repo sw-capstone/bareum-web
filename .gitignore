@@ -6,3 +6,6 @@ dist
 !.env.example
 *.log
 *.tsbuildinfo
+
+# Generated from the installed PDF.js version
+public/pdfjs/

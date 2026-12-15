@@ -1,9 +1,13 @@
 export type RecentAnalysis = {
   id: string;
   status: 'analyzing' | 'result';
+  filename?: string;
+  reportId?: string;
 };
 
 export type AnalysisRecord = {
+  reportId?: string;
+  analysisId?: string;
   id: string;
   title: string;
   filename: string;
@@ -40,7 +44,11 @@ export function getRecentAnalysis(): RecentAnalysis | null {
 }
 
 export function setRecentAnalysis(value: RecentAnalysis) {
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+  const previous = getRecentAnalysis();
+  sessionStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify(previous?.id === value.id ? { ...previous, ...value } : value),
+  );
   window.dispatchEvent(new Event(RECENT_ANALYSIS_EVENT));
 }
 
