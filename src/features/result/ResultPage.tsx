@@ -1,4 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import {
   ChevronDown,
   ExternalLink,
@@ -9,6 +17,9 @@ import {
   Plus,
   X,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { PdfViewer } from './PdfViewer';
+import { serverAnalysisApi } from '../../services/serverAnalysisApi';
 import type { AnalysisResult, Issue, Severity } from '../../types';
 import { Button, Modal } from '../../components/ui';
 import { useIssueFilters } from '../../hooks/useIssueFilters';
@@ -29,10 +40,19 @@ const severityLabels: Record<Severity, string> = {
 export function ResultPage({
   result,
   reportGenerationFailed = false,
+  onRetryReport,
+  retryPending = false,
+  retryError = false,
+  openReportInitially = false,
 }: {
   result: AnalysisResult;
   reportGenerationFailed?: boolean;
+  onRetryReport?: () => void;
+  retryPending?: boolean;
+  retryError?: boolean;
+  openReportInitially?: boolean;
 }) {
+  const [pdfSelection, setPdfSelection] = useState({ id: null as string | null, revision: 0 });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [section, setSection] = useState(result.sections[0]?.id ?? '');
   const [tocOpen, setTocOpen] = useState(false);
@@ -41,10 +61,10 @@ export function ResultPage({
   const previousCardPositions = useRef(new Map<string, DOMRect>());
   const [zoom, setZoom] = useState(100);
   const [fullscreen, setFullscreen] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(openReportInitially);
   const [reportState, setReportState] = useState<
     'idle' | 'loading' | 'ready' | 'error' | 'unavailable'
-  >('idle');
+  >(openReportInitially ? 'loading' : 'idle');
   const [report, setReport] = useState<ResultReport | null>(null);
   const confirmation = useIssueConfirmation(result.issues);
   const filters = useIssueFilters(confirmation.orderedIssues);
@@ -55,11 +75,14 @@ export function ResultPage({
   const progress = result.issues.length ? Math.round((handled / result.issues.length) * 100) : 100;
   const counts = useMemo(
     () =>
-      result.issues.reduce(
-        (current, issue) => ({ ...current, [issue.level]: current[issue.level] + 1 }),
-        { high: 0, medium: 0, low: 0, pending: 0 },
-      ),
-    [result.issues],
+      result.severityCounts ??
+      (result.live
+        ? { high: null, medium: null, low: null, pending: null }
+        : result.issues.reduce(
+            (current, issue) => ({ ...current, [issue.level]: current[issue.level] + 1 }),
+            { high: 0, medium: 0, low: 0, pending: 0 },
+          )),
+    [result.issues, result.severityCounts, result.live],
   );
 
   useLayoutEffect(() => {
@@ -97,7 +120,7 @@ export function ResultPage({
     else confirmation.toggle(issueId);
   }
 
-  async function openReport() {
+  const openReport = useCallback(async () => {
     setReportOpen(true);
     if (reportGenerationFailed || reportState === 'ready') return;
     setReportState('loading');
@@ -108,11 +131,35 @@ export function ResultPage({
     } catch (error) {
       setReportState(error instanceof ResultReportUnavailableError ? 'unavailable' : 'error');
     }
-  }
+  }, [reportGenerationFailed, reportState, result]);
+
+  useEffect(() => {
+    if (!openReportInitially || reportGenerationFailed) return;
+    let active = true;
+    void resultReportApi
+      .get(result.id, result)
+      .then((data) => {
+        if (active) {
+          setReport(data);
+          setReportState('ready');
+        }
+      })
+      .catch(() => {
+        if (active) setReportState('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [openReportInitially, reportGenerationFailed, result]);
 
   function selectIssue(issue: Issue) {
     setActiveId(issue.id);
+    locateIssue(issue);
     if (issue.sectionId) setSection(issue.sectionId);
+  }
+
+  function locateIssue(issue: Issue) {
+    setPdfSelection((current) => ({ id: issue.id, revision: current.revision + 1 }));
   }
 
   function goToSection(sectionId: string) {
@@ -173,8 +220,16 @@ export function ResultPage({
         </div>
       </section>
 
-      <div ref={dashboardRef} className={`dashboard${tocOpen ? ' dashboard--toc-open' : ''}`}>
-        <aside className="toc panel" id="result-toc" aria-label="문서 목차" hidden={!tocOpen}>
+      <div
+        ref={dashboardRef}
+        className={`dashboard${tocOpen && !result.live ? ' dashboard--toc-open' : ''}`}
+      >
+        <aside
+          className="toc panel"
+          id="result-toc"
+          aria-label="문서 목차"
+          hidden={!tocOpen || result.live}
+        >
           <h2>문서 목차</h2>
           {result.issues.some((issue) => !issue.location) && (
             <button className={!section ? 'active' : ''} onClick={() => goToSection('')}>
@@ -236,13 +291,25 @@ export function ResultPage({
               </button>
             </div>
           </div>
-          <DocumentPaper
-            result={result}
-            issues={result.issues}
-            zoom={zoom}
-            onIssue={selectIssue}
-            scrollContainerRef={documentScrollRef}
-          />
+          {result.live && result.reportId ? (
+            <PdfViewer
+              reportId={result.reportId}
+              issues={result.issues}
+              selected={pdfSelection.id}
+              navigationKey={pdfSelection.revision}
+              zoom={zoom}
+              showToc={tocOpen}
+              onIssue={selectIssue}
+            />
+          ) : (
+            <DocumentPaper
+              result={result}
+              issues={result.issues}
+              zoom={zoom}
+              onIssue={selectIssue}
+              scrollContainerRef={documentScrollRef}
+            />
+          )}
           <div className="legend">
             <span className="high">높음</span>
             <span className="medium">중간</span>
@@ -266,6 +333,7 @@ export function ResultPage({
                     confirmed={confirmation.confirmed.has(issue.id)}
                     onToggle={() => changeIssueConfirmation(issue.id)}
                     onSelect={selectIssue}
+                    onLocate={result.live && issue.pdfHighlights?.length ? locateIssue : undefined}
                   />
                 ))
               ) : (
@@ -305,6 +373,7 @@ export function ResultPage({
                     confirmed={confirmation.confirmed.has(issue.id)}
                     onToggle={() => changeIssueConfirmation(issue.id)}
                     onSelect={selectIssue}
+                    onLocate={result.live && issue.pdfHighlights?.length ? locateIssue : undefined}
                   />
                 ))
               ) : (
@@ -321,7 +390,8 @@ export function ResultPage({
       </p>
 
       {active && (
-        <IssueDetail
+        <IssueDetailLoader
+          live={!!result.live}
           issue={active}
           onClose={() => setActiveId(null)}
           onConfirm={() => {
@@ -353,6 +423,14 @@ export function ResultPage({
             <div className="result-report-message" role="alert">
               <h3>결과 리포트 생성에 실패했습니다</h3>
               <p>분석 결과는 확인할 수 있지만 리포트는 아직 준비되지 않았습니다.</p>
+              {retryError && (
+                <p role="alert">리포트 재생성을 요청하지 못했습니다. 다시 시도해 주세요.</p>
+              )}
+              {onRetryReport && (
+                <Button onClick={onRetryReport} disabled={retryPending}>
+                  {retryPending ? '요청 중…' : '리포트 다시 생성'}
+                </Button>
+              )}
             </div>
           ) : reportState === 'loading' ? (
             <div className="result-report-message" role="status">
@@ -376,12 +454,14 @@ export function ResultPage({
               <div className="result-report-summary">
                 <div>
                   <span>종합 점수</span>
-                  <strong>{report.score}점</strong>
+                  <strong>{report.score === null ? '집계 없음' : `${report.score}점`}</strong>
                 </div>
-                <div>
-                  <span>평가 등급</span>
-                  <strong>{report.grade}</strong>
-                </div>
+                {report.grade && (
+                  <div>
+                    <span>평가 등급</span>
+                    <strong>{report.grade}</strong>
+                  </div>
+                )}
                 <div>
                   <span>발견한 이슈</span>
                   <strong>{report.findings.length}건</strong>
@@ -424,13 +504,63 @@ export function ResultPage({
               <X />
             </button>
           </div>
-          <DocumentPaper result={result} issues={result.issues} onIssue={selectIssue} fullscreen />
+          <>
+            {result.live && result.reportId ? (
+              <PdfViewer
+                reportId={result.reportId}
+                issues={result.issues}
+                selected={pdfSelection.id}
+                navigationKey={pdfSelection.revision}
+                zoom={100}
+                showToc={false}
+                onIssue={selectIssue}
+              />
+            ) : (
+              <DocumentPaper
+                result={result}
+                issues={result.issues}
+                onIssue={selectIssue}
+                fullscreen
+              />
+            )}
+          </>
         </Modal>
       )}
     </main>
   );
 }
 
+function IssueDetailLoader({
+  live,
+  ...props
+}: {
+  live: boolean;
+  issue: Issue;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return live ? <LiveIssueDetail {...props} /> : <IssueDetail {...props} />;
+}
+function LiveIssueDetail(props: { issue: Issue; onClose: () => void; onConfirm: () => void }) {
+  const query = useQuery({
+    queryKey: ['issue-detail', props.issue.id],
+    queryFn: ({ signal }) => serverAnalysisApi.detail(props.issue, signal),
+    staleTime: 300_000,
+  });
+  if (!query.data)
+    return (
+      <Modal label={props.issue.title} onClose={props.onClose}>
+        <div className="result-report-message" role={query.isError ? 'alert' : 'status'}>
+          {query.isError ? '이슈 상세를 불러오지 못했습니다.' : '이슈 상세를 불러오고 있습니다.'}
+          {query.isError && <Button onClick={() => query.refetch()}>다시 시도</Button>}
+          <Button variant="tertiary" onClick={props.onClose}>
+            닫기
+          </Button>
+        </div>
+      </Modal>
+    );
+  return <IssueDetail {...props} issue={query.data} />;
+}
 function IssueDetail({
   issue,
   onClose,
@@ -458,48 +588,90 @@ function IssueDetail({
         <Label title="원문">
           <blockquote>{issue.original || '문서 내 특정 위치가 없는 전체 이슈입니다.'}</blockquote>
         </Label>
-        {issue.level === 'pending' ? (
-          <>
-            <Label title="보류 사유">
-              <p>{issue.pendingReason ?? issue.explanation}</p>
-            </Label>
-            <Label title="사용자 확인 사항">
-              <ul className="verification-list">
-                {(issue.userChecks ?? ['관련 근거와 사실관계를 직접 확인해 주세요.']).map(
-                  (item) => (
-                    <li key={item}>{item}</li>
-                  ),
-                )}
-              </ul>
-            </Label>
-          </>
+        {issue.findings ? (
+          issue.findings.map((finding) => (
+            <section key={finding.id}>
+              <Label title={finding.title}>
+                <Status level={finding.level} />
+                <p>{finding.reason}</p>
+              </Label>
+              {finding.guidance && (
+                <Label title="사용자 확인 사항">
+                  <p>{finding.guidance}</p>
+                </Label>
+              )}
+              {finding.evidence.length > 0 && (
+                <Label title="관련 근거">
+                  {finding.evidence.map((e, i) => (
+                    <div className="evidence" key={i}>
+                      <div>
+                        <span>{e.type ?? '기타'}</span>
+                        <strong>{e.source}</strong>
+                        <p>{e.quote}</p>
+                      </div>
+                      {e.url && (
+                        <a
+                          href={e.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`${e.source} 원문 열기`}
+                        >
+                          <ExternalLink />
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </Label>
+              )}
+            </section>
+          ))
         ) : (
-          <Label title="이슈 설명">
-            <p>{issue.explanation}</p>
-          </Label>
-        )}
-        {issue.evidence.length > 0 && (
-          <Label title="관련 근거">
-            {issue.evidence.map((evidence) => (
-              <div className="evidence" key={`${evidence.source}-${evidence.quote}`}>
-                <div>
-                  <span>{evidence.type ?? '기타'}</span>
-                  <strong>{evidence.source}</strong>
-                  <p>{evidence.quote}</p>
-                </div>
-                {evidence.url && (
-                  <a
-                    href={evidence.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={`${evidence.source} 원문 열기`}
-                  >
-                    <ExternalLink />
-                  </a>
-                )}
-              </div>
-            ))}
-          </Label>
+          <>
+            {' '}
+            {issue.level === 'pending' ? (
+              <>
+                <Label title="보류 사유">
+                  <p>{issue.pendingReason ?? issue.explanation}</p>
+                </Label>
+                <Label title="사용자 확인 사항">
+                  <ul className="verification-list">
+                    {(issue.userChecks ?? ['관련 근거와 사실관계를 직접 확인해 주세요.']).map(
+                      (item) => (
+                        <li key={item}>{item}</li>
+                      ),
+                    )}
+                  </ul>
+                </Label>
+              </>
+            ) : (
+              <Label title="이슈 설명">
+                <p>{issue.explanation}</p>
+              </Label>
+            )}
+            {issue.evidence.length > 0 && (
+              <Label title="관련 근거">
+                {issue.evidence.map((evidence) => (
+                  <div className="evidence" key={`${evidence.source}-${evidence.quote}`}>
+                    <div>
+                      <span>{evidence.type ?? '기타'}</span>
+                      <strong>{evidence.source}</strong>
+                      <p>{evidence.quote}</p>
+                    </div>
+                    {evidence.url && (
+                      <a
+                        href={evidence.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`${evidence.source} 원문 열기`}
+                      >
+                        <ExternalLink />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </Label>
+            )}
+          </>
         )}
         {issue.suggestionAvailable !== false &&
           issue.level !== 'pending' &&
@@ -572,11 +744,11 @@ function DocumentPaper({
   );
 }
 
-function Metric({ label, value, tone }: { label: string; value: number; tone?: string }) {
+function Metric({ label, value, tone }: { label: string; value: number | null; tone?: string }) {
   return (
     <div className="metric">
       <span>{label}</span>
-      <strong className={tone}>{value}</strong>
+      <strong className={tone}>{value ?? '—'}</strong>
     </div>
   );
 }
@@ -585,11 +757,13 @@ function IssueCard({
   confirmed,
   onToggle,
   onSelect,
+  onLocate,
 }: {
   issue: Issue;
   confirmed: boolean;
   onToggle: () => void;
   onSelect: (issue: Issue) => void;
+  onLocate?: (issue: Issue) => void;
 }) {
   const description =
     issue.level === 'pending'
@@ -620,6 +794,11 @@ function IssueCard({
           <b>상세 보기</b>
         </span>
       </button>
+      {onLocate && (
+        <button type="button" className="issue-location-link" onClick={() => onLocate(issue)}>
+          문서 위치 보기
+        </button>
+      )}
     </article>
   );
 }

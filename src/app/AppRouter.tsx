@@ -9,6 +9,7 @@ import {
   useParams,
 } from 'react-router-dom';
 import { Header } from '../components/Header';
+import { env } from '../config/env';
 import { PageError, PageLoading } from '../components/AsyncState';
 import { useSession } from '../contexts/session';
 import {
@@ -16,8 +17,6 @@ import {
   useAnalysisProgress,
   useAnalysisResult,
   useCancelAnalysis,
-  usePauseAnalysis,
-  useResumeAnalysis,
   useRetryAnalysis,
   useStartAnalysis,
 } from '../hooks/useAnalysis';
@@ -43,8 +42,9 @@ import {
   type RecentAnalysis,
 } from '../features/account/recentAnalysis';
 import { authApi } from '../services/authApi';
+import { serverAnalysisApi, serverRequest } from '../services/serverAnalysisApi';
 import { ApiError, clearAccessToken } from '../services/httpClient';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { clearAnalysisSession } from '../features/account/recentAnalysis';
 import type { AnalysisProgress } from '../services/contracts';
 
@@ -196,16 +196,19 @@ function AnalysisRoute() {
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const progress = useAnalysisProgress(id);
   const cancel = useCancelAnalysis();
-  const pause = usePauseAnalysis();
-  const resume = useResumeAnalysis();
   useEffect(() => {
-    if (!isCancelDialogOpen && progress.data?.status === 'completed') {
-      completeAnalysis({
-        id,
-        title: progress.data.title ?? progress.data.filename ?? '분석 보고서',
-        filename: progress.data.filename ?? '분석 보고서',
-        completedAt: new Date().toISOString(),
-      });
+    if (
+      !isCancelDialogOpen &&
+      (progress.data?.status === 'completed' || progress.data?.status === 'report_failed')
+    ) {
+      if (!env.hasApiCapability('analysis'))
+        completeAnalysis({
+          id,
+          title: progress.data.title ?? progress.data.filename ?? '분석 보고서',
+          filename: progress.data.filename ?? '분석 보고서',
+          completedAt: new Date().toISOString(),
+        });
+      setRecentAnalysis({ id, status: 'result' });
       navigate(`/analyses/${id}/result`, { replace: true });
     }
     if (
@@ -229,7 +232,8 @@ function AnalysisRoute() {
     step: '분석 요청을 접수하고 있습니다',
   };
   const cancelError = cancel.error
-    ? cancel.error instanceof ApiError && cancel.error.code === 'ANALYSIS_ALREADY_COMPLETED'
+    ? cancel.error instanceof ApiError &&
+      ['ANALYSIS_ALREADY_COMPLETED', 'ANALYSIS-0004'].includes(cancel.error.code ?? '')
       ? '분석이 이미 완료되어 취소할 수 없습니다.'
       : '분석 취소 요청을 처리하지 못했습니다. 다시 시도해 주세요.'
     : undefined;
@@ -238,13 +242,7 @@ function AnalysisRoute() {
       analysis={analysis}
       cancelPending={cancel.isPending}
       cancelError={cancelError}
-      pausePending={pause.isPending}
-      pauseError={pause.isError ? '분석을 일시 정지하지 못했습니다.' : undefined}
-      resumePending={resume.isPending}
-      resumeError={resume.isError ? '분석을 다시 시작하지 못했습니다.' : undefined}
       onCancelDialogChange={setIsCancelDialogOpen}
-      onPause={() => pause.mutate(id)}
-      onResume={() => resume.mutate(id)}
       onViewResult={() => navigate(`/analyses/${id}/result`)}
       onCancel={() =>
         cancel.mutate(id, {
@@ -265,6 +263,7 @@ function FailureRoute() {
     <FailedPage
       analysis={progress.data}
       retryPending={retry.isPending}
+      retryError={retry.isError}
       onRetry={() =>
         retry.mutate(id, {
           onSuccess: ({ analysisId }) => navigate(`/analyses/${analysisId}`, { replace: true }),
@@ -322,6 +321,69 @@ function LoginManagementRoute() {
   return <LoginManagementPage onBack={() => navigate(destination, { replace: true })} />;
 }
 function HistoryRoute() {
+  return env.hasApiCapability('analysis') ? <LiveHistoryRoute /> : <PreviewHistoryRoute />;
+}
+function LiveHistoryRoute() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [keyword, setKeyword] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(keyword.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+  const query = useQuery({
+    queryKey: ['result-reports', search, page],
+    queryFn: ({ signal }) => serverAnalysisApi.history(search, page, signal),
+  });
+  if (query.data && page > Math.max(1, query.data.totalPages))
+    setPage(Math.max(1, query.data.totalPages));
+  return (
+    <>
+      {query.isError && <PageError onRetry={() => query.refetch()} />}
+      {query.isFetching && (
+        <p className="page" role="status">
+          분석 기록을 불러오고 있습니다.
+        </p>
+      )}
+      <AnalysisHistoryPage
+        records={(query.data?.items ?? []).map((item) => ({
+          id: item.resultReportId,
+          analysisId: item.analysisId,
+          reportId: item.reportId,
+          title: item.filename,
+          displayTitle: item.filename,
+          filename: item.filename,
+          completedAt: item.generatedAt,
+        }))}
+        onSearch={setKeyword}
+        pagination={{ page, totalPages: query.data?.totalPages ?? 0, onChange: setPage }}
+        onOpen={(record) => {
+          setRecentAnalysis({
+            id: record.analysisId!,
+            status: 'result',
+            filename: record.filename,
+            reportId: record.reportId,
+          });
+          navigate(`/analyses/${record.analysisId}/result?report=1`);
+        }}
+        onDelete={async (record) => {
+          await serverRequest(`/reports/${record.reportId}`, { method: 'DELETE' });
+          await queryClient.invalidateQueries({ queryKey: ['result-reports'] });
+          queryClient.removeQueries({ queryKey: analysisKeys.all });
+          const recent = getRecentAnalysis();
+          if (recent?.id === record.analysisId || recent?.reportId === record.reportId)
+            clearAnalysisSession();
+        }}
+      />
+    </>
+  );
+}
+function PreviewHistoryRoute() {
   const [records, setRecords] = useState(() => {
     ensureAnalysisHistoryDemo();
     return getAnalysisRecords();
@@ -337,18 +399,38 @@ function HistoryRoute() {
   );
 }
 function ResultRoute() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const retry = useRetryAnalysis();
   const { id = '' } = useParams();
   const queryClient = useQueryClient();
   const query = useAnalysisResult(id);
   const progress = queryClient.getQueryData<AnalysisProgress>(analysisKeys.progress(id));
   const reportGenerationFailed =
-    progress?.checks?.some(
+    query.data?.reportGenerationFailed ||
+    (progress?.checks?.some(
       (check) => check.id === 'report-generation' && check.status === 'failed',
-    ) ?? false;
+    ) ??
+      false);
   if (query.isLoading) return <PageLoading label="분석 결과를 불러오고 있습니다" />;
   if (query.isError || !query.data) return <PageError onRetry={() => query.refetch()} />;
   return (
-    <ResultPage key={id} result={query.data} reportGenerationFailed={reportGenerationFailed} />
+    <ResultPage
+      key={id}
+      result={query.data}
+      reportGenerationFailed={reportGenerationFailed}
+      openReportInitially={new URLSearchParams(location.search).get('report') === '1'}
+      onRetryReport={() =>
+        retry.mutate(id, {
+          onSuccess: ({ analysisId }) => {
+            setRecentAnalysis({ id: analysisId, status: 'analyzing' });
+            navigate(`/analyses/${analysisId}`);
+          },
+        })
+      }
+      retryPending={retry.isPending}
+      retryError={retry.isError}
+    />
   );
 }
 export function AppRouter() {

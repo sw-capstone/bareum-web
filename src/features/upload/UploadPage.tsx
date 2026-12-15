@@ -21,9 +21,11 @@ export function UploadPage({
   isPending?: boolean;
   analysisError?: boolean;
 }) {
-  const { state, dispatch, selectFile, removeFile, isValid, createRequest } = useDocumentUpload();
+  const { state, dispatch, selectFile, removeFile, retryUpload, isValid, createRequest } =
+    useDocumentUpload();
   const input = useRef<HTMLInputElement>(null);
   const isProcessing = state.fileStatus === 'processing';
+  const uploadFailed = state.fileStatus === 'failed';
   const analyze = () => isValid && onAnalyze(createRequest());
 
   return (
@@ -33,6 +35,20 @@ export function UploadPage({
         <p>검토할 보고서 파일을 올려주세요.</p>
       </div>
       <section className="upload-card">
+        <div className="document-config">
+          <label className="select-field">
+            <span>문서 유형</span>
+            <select
+              value={state.documentType}
+              disabled={Boolean(state.file)}
+              onChange={(event) => dispatch({ type: 'documentType', value: event.target.value })}
+            >
+              <option>계획 보고서</option>
+              <option>결과 보고서</option>
+            </select>
+          </label>
+          <small>문서 유형을 선택한 뒤 파일을 올려주세요.</small>
+        </div>
         {!state.file ? (
           <>
             <input
@@ -80,18 +96,37 @@ export function UploadPage({
               <FileText />
             </span>
             <div>
-              <strong>{state.file.name}</strong>
-              <p className={isProcessing ? 'file-status processing' : 'file-status completed'}>
-                {isProcessing ? <LoaderCircle className="spinner" /> : <CheckCircle2 />}
-                {isProcessing ? '문서 업로드 중' : '업로드 완료'} <span>·</span>{' '}
-                {(state.file.size / 1024 / 1024).toFixed(2)}MB
+              <strong>{state.uploadedReport?.filename ?? state.file.name}</strong>
+              <p
+                className={`file-status ${isProcessing ? 'processing' : uploadFailed ? 'failed' : 'completed'}`}
+              >
+                {isProcessing ? (
+                  <LoaderCircle className="spinner" />
+                ) : uploadFailed ? (
+                  <AlertCircle />
+                ) : (
+                  <CheckCircle2 />
+                )}
+                {isProcessing ? '문서 업로드 중' : uploadFailed ? '업로드 실패' : '업로드 완료'}{' '}
+                <span>·</span> {(state.file.size / 1024 / 1024).toFixed(2)}MB
               </p>
-              {isProcessing && <small>문서 내용을 읽고 있습니다. 잠시만 기다려 주세요.</small>}
+              {isProcessing && (
+                <small>문서를 업로드하고 PDF로 변환하고 있습니다. 잠시만 기다려 주세요.</small>
+              )}
             </div>
             <Button variant="tertiary" onClick={removeFile} disabled={isProcessing}>
               <Trash2 /> 삭제
             </Button>
           </div>
+        )}
+
+        {uploadFailed && state.fileError && (
+          <NoticeCard title="파일 업로드에 실패했습니다." tone="error">
+            <p>{state.fileError}</p>
+            <Button variant="secondary" size="sm" onClick={retryUpload}>
+              <RotateCcw /> 다시 업로드
+            </Button>
+          </NoticeCard>
         )}
 
         {analysisError && (
@@ -108,22 +143,10 @@ export function UploadPage({
           </NoticeCard>
         )}
 
-        <div className="document-config">
-          <label className="select-field">
-            <span>문서 유형</span>
-            <select
-              value={state.documentType}
-              onChange={(event) => dispatch({ type: 'documentType', value: event.target.value })}
-            >
-              <option>계획 보고서</option>
-              <option>결과 보고서</option>
-            </select>
-          </label>
-        </div>
         <div className="submit-row">
           <p>검토 결과는 참고용이며 사람의 확인이 필요합니다.</p>
           <Button size="lg" disabled={!isValid || isPending || isProcessing} onClick={analyze}>
-            {isPending ? '요청 중…' : isProcessing ? '문서 처리 중…' : '분석 시작'}
+            {isPending ? '분석 요청 중…' : isProcessing ? '문서 업로드 중…' : '분석 시작'}
           </Button>
         </div>
       </section>

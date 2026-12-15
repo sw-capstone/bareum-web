@@ -24,12 +24,6 @@ export function AnalysisPage({
   onCancel,
   cancelPending,
   cancelError,
-  pausePending,
-  pauseError,
-  resumePending,
-  resumeError,
-  onPause,
-  onResume,
   onCancelDialogChange,
   onViewResult,
 }: {
@@ -37,12 +31,6 @@ export function AnalysisPage({
   onCancel: () => void;
   cancelPending?: boolean;
   cancelError?: string;
-  pausePending?: boolean;
-  pauseError?: string;
-  resumePending?: boolean;
-  resumeError?: string;
-  onPause?: () => void;
-  onResume?: () => void;
   onCancelDialogChange?: (open: boolean) => void;
   onViewResult: () => void;
 }) {
@@ -58,11 +46,9 @@ export function AnalysisPage({
   const openCancelDialog = () => {
     setCancelOpen(true);
     onCancelDialogChange?.(true);
-    onPause?.();
   };
   const closeCancelDialog = () => {
-    if (cancelPending || pausePending || resumePending) return;
-    onResume?.();
+    if (cancelPending) return;
     onCancelDialogChange?.(false);
     setCancelOpen(false);
   };
@@ -192,11 +178,6 @@ export function AnalysisPage({
               <p>취소하면 지금까지 생성된 검사 결과가 모두 폐기됩니다.</p>
             </div>
           </div>
-          {(pauseError || resumeError) && (
-            <div className="cancel-error" role="alert">
-              <strong>{pauseError ?? resumeError}</strong>
-            </div>
-          )}
           {cancelError && (
             <div className="cancel-error" role="alert">
               <strong>{cancelError}</strong>
@@ -206,14 +187,10 @@ export function AnalysisPage({
             </div>
           )}
           <div className="modal-actions">
-            <Button
-              variant="secondary"
-              onClick={closeCancelDialog}
-              disabled={cancelPending || pausePending || resumePending}
-            >
-              {pausePending ? '일시 정지 중…' : resumePending ? '분석 재개 중…' : '닫기'}
+            <Button variant="secondary" onClick={closeCancelDialog} disabled={cancelPending}>
+              닫기
             </Button>
-            <Button variant="danger" onClick={onCancel} disabled={cancelPending || pausePending}>
+            <Button variant="danger" onClick={onCancel} disabled={cancelPending}>
               {cancelPending ? '취소 처리 중…' : '분석 취소'}
             </Button>
           </div>
@@ -229,12 +206,14 @@ export function FailedPage({
   onPartialResult,
   onCancel,
   retryPending,
+  retryError,
 }: {
   analysis: AnalysisProgress;
   onRetry: () => void;
   onPartialResult: () => void;
   onCancel: () => void;
   retryPending?: boolean;
+  retryError?: boolean;
 }) {
   const isPartial = analysis.status === 'partial_failed';
   const failures = analysis.checks?.filter((check) => check.status === 'failed') ?? [];
@@ -255,7 +234,7 @@ export function FailedPage({
       </h1>
       <p>
         {reportFailed
-          ? '리포트 생성이 완료되지 않아 결과를 열 수 없습니다. 실패 사유를 확인하고 다시 시도해 주세요.'
+          ? '점수와 이슈는 계속 확인할 수 있습니다. 결과 리포트 생성을 다시 시도해 주세요.'
           : isPartial
             ? '완료된 검사 결과는 확인할 수 있습니다. 실패한 항목과 사유를 확인해 주세요.'
             : '전체 검사에 실패하여 분석 결과를 제공할 수 없습니다.'}
@@ -298,10 +277,15 @@ export function FailedPage({
           ))}
         </dl>
       </div>
+      {retryError && (
+        <p className="form-error" role="alert">
+          재분석 요청을 처리하지 못했습니다. 다시 시도해 주세요.
+        </p>
+      )}
       <div className="button-row">
-        {isPartial && !reportFailed ? (
+        {isPartial || reportFailed ? (
           <Button variant="secondary" onClick={onPartialResult}>
-            부분 결과 보기
+            분석 결과 보기
           </Button>
         ) : (
           <Button variant="secondary" onClick={onCancel}>
@@ -309,7 +293,7 @@ export function FailedPage({
           </Button>
         )}
         <Button onClick={onRetry} disabled={retryPending}>
-          {retryPending ? '다시 분석 중…' : '다시 분석'}
+          {retryPending ? '요청 중…' : reportFailed ? '리포트 다시 생성' : '다시 분석'}
         </Button>
       </div>
     </main>

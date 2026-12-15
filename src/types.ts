@@ -40,6 +40,15 @@ export interface Issue {
   pendingReason?: string;
   userChecks?: string[];
   evidence: Evidence[];
+  pdfHighlights?: PdfHighlight[];
+  findings?: {
+    id: string;
+    title: string;
+    reason: string;
+    guidance?: string;
+    level: Severity;
+    evidence: Evidence[];
+  }[];
 }
 export interface Segment {
   text: string;
@@ -52,12 +61,22 @@ export interface DocSection {
   title: string;
   paragraphs: Segment[][];
 }
+export interface PdfHighlight {
+  page: number;
+  bbox: [number, number, number, number];
+  precision: 'block' | 'cell';
+  coordinateSystem: 'UNROTATED_PDF_POINTS';
+}
 export interface AnalysisResult {
+  reportId?: string;
+  severityCounts?: Record<Severity, number> | null;
+  reportGenerationFailed?: boolean;
+  live?: boolean;
   id: string;
   title: string;
   filename: string;
   reviewedAt: string;
-  score: number;
+  score: number | null;
   grade: string;
   sections: DocSection[];
   issues: Issue[];

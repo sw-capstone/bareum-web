@@ -37,16 +37,8 @@ describe('AnalysisPage', () => {
 
   it('분석 취소 전에 확인 안내를 표시한다', async () => {
     const onCancel = vi.fn();
-    const onPause = vi.fn();
-    const onResume = vi.fn();
     render(
-      <AnalysisPage
-        analysis={processingAnalysis}
-        onCancel={onCancel}
-        onPause={onPause}
-        onResume={onResume}
-        onViewResult={vi.fn()}
-      />,
+      <AnalysisPage analysis={processingAnalysis} onCancel={onCancel} onViewResult={vi.fn()} />,
     );
 
     await userEvent.click(screen.getByRole('button', { name: '분석 취소' }));
@@ -56,11 +48,11 @@ describe('AnalysisPage', () => {
       screen.getByText('취소하면 지금까지 생성된 검사 결과가 모두 폐기됩니다.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('결정하는 동안 분석은 일시 정지됩니다.')).not.toBeInTheDocument();
-    expect(onPause).toHaveBeenCalledOnce();
     expect(onCancel).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: '닫기' }));
-    expect(onResume).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('검사가 끝난 뒤 결과 리포트 생성 단계를 별도로 표시한다', () => {
@@ -118,7 +110,7 @@ describe('AnalysisPage', () => {
 });
 
 describe('FailedPage', () => {
-  it('리포트 생성 실패 시 완료된 검사 결과를 최종 결과로 열지 않는다', () => {
+  it('리포트 생성 실패 시 분석 결과 열기와 리포트 재생성을 제공한다', () => {
     render(
       <FailedPage
         analysis={{
@@ -145,8 +137,8 @@ describe('FailedPage', () => {
     expect(
       screen.getByRole('heading', { name: '결과 리포트를 생성하지 못했습니다' }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '부분 결과 보기' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '다시 분석' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '분석 결과 보기' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '리포트 다시 생성' })).toBeInTheDocument();
   });
 
   it('부분 실패 항목과 부분 결과 버튼을 표시한다', () => {
@@ -177,7 +169,7 @@ describe('FailedPage', () => {
       screen.getByRole('heading', { name: '일부 검사를 완료하지 못했습니다' }),
     ).toBeInTheDocument();
     expect(screen.getByText('표현 검사 시간이 초과되었습니다.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '부분 결과 보기' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '분석 결과 보기' })).toBeInTheDocument();
   });
 
   it('전체 실패 시 결과 버튼 대신 분석 취소 버튼을 표시한다', () => {
@@ -197,7 +189,7 @@ describe('FailedPage', () => {
     );
 
     expect(screen.getByRole('heading', { name: '분석에 실패했습니다' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '부분 결과 보기' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '분석 결과 보기' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '분석 취소' })).toBeInTheDocument();
   });
 });
