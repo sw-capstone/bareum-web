@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, KeyRound, Link2, ShieldCheck } from 'lucide-react';
-import { Button } from '../../components/ui';
+import { ArrowLeft, KeyRound, Link2, ShieldCheck, Trash2 } from 'lucide-react';
+import { Button, Modal } from '../../components/ui';
 import { useSession } from '../../contexts/session';
 import type { User } from '../../types';
 import type { VerifiedEmail } from '../../services/authApi';
@@ -15,6 +15,13 @@ type SettingsPageProps = {
   onSavePassword?: (input: { password: string; verificationToken: string }) => Promise<void>;
   hasPassword?: boolean;
   onPasswordChanged?: () => void;
+  withdrawal?: {
+    sendEmail: () => Promise<void>;
+    verifyEmail: (code: string) => Promise<void>;
+    verifyGoogle: () => Promise<void>;
+    withdraw: () => Promise<'completed' | 'blocked'>;
+  };
+  onWithdrawalCompleted?: () => void;
 };
 
 function actionError(cause: unknown, fallback: string) {
@@ -32,6 +39,8 @@ export function SettingsPage({
   onSavePassword,
   hasPassword,
   onPasswordChanged,
+  withdrawal,
+  onWithdrawalCompleted,
 }: SettingsPageProps) {
   const { user, login } = useSession();
   const [editingName, setEditingName] = useState(false);
@@ -268,6 +277,212 @@ export function SettingsPage({
           </>
         )}
       </section>
+
+      <WithdrawalSection
+        key={user.email}
+        email={user.email}
+        hasPassword={hasPassword !== false}
+        actions={withdrawal}
+        onCompleted={onWithdrawalCompleted}
+      />
     </main>
+  );
+}
+
+function WithdrawalSection({
+  email,
+  hasPassword,
+  actions,
+  onCompleted,
+}: {
+  email: string;
+  hasPassword: boolean;
+  actions?: SettingsPageProps['withdrawal'];
+  onCompleted?: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [emailSent, setEmailSent] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+
+  const run = async (action: () => Promise<void>) => {
+    setPending(true);
+    setError('');
+    try {
+      await action();
+    } catch (cause) {
+      setError(actionError(cause, '요청을 처리하지 못했습니다. 다시 시도해 주세요.'));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <section className="settings-panel settings-withdrawal">
+      <div className="settings-section-heading">
+        <span>
+          <Trash2 />
+        </span>
+        <div>
+          <h2>회원 탈퇴</h2>
+        </div>
+      </div>
+      <p className="settings-withdrawal-intro">탈퇴 전 본인 확인이 필요합니다.</p>
+      {hasPassword ? (
+        <div className="settings-withdrawal-verification">
+          <label className="settings-field">
+            <span>가입 이메일</span>
+            <input value={email} disabled />
+          </label>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!actions || pending || verified}
+            onClick={() => {
+              if (!actions) return;
+              void run(async () => {
+                await actions.sendEmail();
+                setEmailSent(true);
+                setVerified(false);
+                setCode('');
+              });
+            }}
+          >
+            {emailSent ? '재발송' : '메일 전송'}
+          </Button>
+          <label className="settings-field settings-withdrawal-code">
+            <span>인증번호</span>
+            <input
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="인증번호 입력"
+              value={code}
+              disabled={!emailSent || verified || pending}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+            />
+          </label>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!actions || !emailSent || code.length !== 6 || verified || pending}
+            onClick={() => {
+              if (!actions) return;
+              void run(async () => {
+                await actions.verifyEmail(code);
+                setVerified(true);
+              });
+            }}
+          >
+            인증확인
+          </Button>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!actions || pending || verified}
+          onClick={() => {
+            if (!actions) return;
+            void run(async () => {
+              await actions.verifyGoogle();
+              setVerified(true);
+            });
+          }}
+        >
+          Google 계정 재인증
+        </Button>
+      )}
+      {verified && (
+        <p className="form-success settings-feedback" role="status">
+          본인 확인이 완료되었습니다.
+        </p>
+      )}
+      {error && (
+        <p className="form-error settings-feedback" role="alert">
+          {error}
+        </p>
+      )}
+      {!actions && (
+        <p className="settings-pending">회원 탈퇴 인증 기능은 서버 준비 후 사용할 수 있습니다.</p>
+      )}
+      <div className="settings-actions">
+        <Button
+          type="button"
+          variant="danger"
+          disabled={!verified || pending}
+          onClick={() => setConfirming(true)}
+        >
+          탈퇴하기
+        </Button>
+      </div>
+      {confirming && (
+        <Modal label="회원 탈퇴 확인" onClose={() => !pending && setConfirming(false)}>
+          <div className="modal-head">
+            <span className="warning-mark">
+              <Trash2 />
+            </span>
+            <div>
+              <h2>정말 탈퇴하시겠습니까?</h2>
+              <p>
+                계정 정보와 저장된 보고서·분석 기록이 삭제 처리되며 복구할 수 없습니다. 재가입해도
+                이전 기록은 복원되지 않습니다.
+              </p>
+            </div>
+          </div>
+          {error && (
+            <p className="form-error settings-withdrawal-modal-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="modal-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => setConfirming(false)}
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={pending}
+              onClick={() => {
+                if (!actions) return;
+                void run(async () => {
+                  const result = await actions.withdraw();
+                  setConfirming(false);
+                  if (result === 'blocked') {
+                    setBlocked(true);
+                    return;
+                  }
+                  onCompleted?.();
+                });
+              }}
+            >
+              {pending ? '처리 중' : '탈퇴하기'}
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {blocked && (
+        <Modal label="회원 탈퇴 제한" onClose={() => setBlocked(false)}>
+          <div className="modal-head">
+            <span className="warning-mark">!</span>
+            <div>
+              <h2>진행 중인 작업이 있어서 탈퇴가 제한됩니다</h2>
+            </div>
+          </div>
+          <div className="modal-actions">
+            <Button type="button" onClick={() => setBlocked(false)}>
+              확인
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 }

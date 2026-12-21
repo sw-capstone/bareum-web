@@ -12,6 +12,7 @@ import { clearAccessToken } from '../../services/httpClient';
 import { useSession } from '../../contexts/session';
 import { useQueryClient } from '@tanstack/react-query';
 import { clearAnalysisSession } from '../account/recentAnalysis';
+import { notifyOtherTabsOfSessionEnd } from '../../contexts/sessionSync';
 
 export function PasswordResetPage() {
   const navigate = useNavigate();
@@ -56,6 +57,7 @@ export function PasswordResetPage() {
               password,
               verificationToken: verifiedEmail.verificationToken,
             });
+            notifyOtherTabsOfSessionEnd(verifiedEmail.email);
             clearAccessToken();
             queryClient.clear();
             clearAnalysisSession();
