@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { User } from '../types';
 import { userSchema } from '../services/contracts';
 import { env } from '../config/env';
 import { authApi } from '../services/authApi';
 import { clearAnalysisSession } from '../features/account/recentAnalysis';
 import { SessionContext } from './session';
+import { endedSessionEmail, notifyOtherTabsOfSessionEnd } from './sessionSync';
+import { clearAccessToken } from '../services/httpClient';
 export function SessionProvider({ children }: { children: ReactNode }) {
   const liveAuth = env.hasApiCapability('auth-session');
   const [user, setUser] = useState<User | null>(() => {
@@ -23,6 +25,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   });
   const [isLoading, setIsLoading] = useState(liveAuth);
+  const currentUser = useRef(user);
+  useEffect(() => {
+    currentUser.current = user;
+  }, [user]);
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      const endedEmail = endedSessionEmail(event);
+      if (!endedEmail || endedEmail !== currentUser.current?.email.toLowerCase()) return;
+      clearAccessToken();
+      clearAnalysisSession();
+      sessionStorage.removeItem('bareum:user');
+      setUser(null);
+      window.dispatchEvent(new Event('bareum:session-expired'));
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
   useEffect(() => {
     if (!liveAuth) return;
     let active = true;
@@ -56,6 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setUser(next);
       },
       logout: () => {
+        if (user) notifyOtherTabsOfSessionEnd(user.email);
         sessionStorage.removeItem('bareum:user');
         setUser(null);
       },

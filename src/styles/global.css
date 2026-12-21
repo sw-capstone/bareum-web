@@ -1998,6 +1998,9 @@ svg {
   margin: 14px 0 0;
   color: var(--ink-500);
 }
+.settings-success-card .button {
+  margin-top: 24px;
+}
 .settings-password-flow {
   padding: 0;
 }
@@ -2027,6 +2030,30 @@ svg {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+.settings-withdrawal .settings-section-heading {
+  margin-bottom: 16px;
+}
+.settings-withdrawal .settings-section-heading > span {
+  background: var(--high-soft);
+  color: var(--high);
+}
+.settings-withdrawal-intro {
+  margin: 0 0 24px;
+  color: var(--ink-500);
+  font-size: 14px;
+}
+.settings-withdrawal-verification {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px 12px;
+}
+.settings-withdrawal-verification > .button {
+  min-height: 44px;
+}
+.settings-withdrawal-modal-error {
+  margin: 18px 28px;
 }
 .document-modal {
   width: min(1180px, 96vw);
@@ -2572,6 +2599,9 @@ h3 {
   }
 }
 @media (max-width: 720px) {
+  .settings-withdrawal-verification {
+    grid-template-columns: 1fr;
+  }
   .settings-heading {
     align-items: stretch;
     flex-direction: column;

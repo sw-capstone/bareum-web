@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Navigate,
   Outlet,
@@ -9,6 +9,7 @@ import {
   useParams,
 } from 'react-router-dom';
 import { Header } from '../components/Header';
+import { Button } from '../components/ui';
 import { env } from '../config/env';
 import { PageError, PageLoading } from '../components/AsyncState';
 import { useSession } from '../contexts/session';
@@ -282,35 +283,54 @@ function SettingsRoute() {
   const from = (location.state as { from?: string } | null)?.from;
   const destination = from && !from.startsWith('/settings') ? from : '/upload';
 
-  return (
-    <SettingsPage
-      onBack={() => navigate(destination, { replace: true })}
-      onSaveName={(name) => authApi.updateName(name)}
-      onSavePassword={(input) => authApi.changePassword(input)}
-      hasPassword={user?.hasPassword ?? true}
-      onPasswordChanged={() => {
-        clearAccessToken();
-        queryClient.clear();
-        clearAnalysisSession();
-        logout();
-        navigate('/password-changed', { replace: true });
-      }}
-    />
-  );
-}
-function PasswordChangedRoute() {
-  const navigate = useNavigate();
+  const [completion, setCompletion] = useState<'password' | 'withdrawal' | null>(null);
+  const finished = useRef(false);
+  const finish = useCallback(() => {
+    if (finished.current) return;
+    finished.current = true;
+    clearAccessToken();
+    queryClient.clear();
+    clearAnalysisSession();
+    logout();
+    navigate('/login', { replace: true });
+  }, [logout, navigate, queryClient]);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 3000);
+    if (!completion) return;
+    const timer = window.setTimeout(finish, 3000);
     return () => window.clearTimeout(timer);
-  }, [navigate]);
+  }, [completion, finish]);
+
   return (
-    <div className="settings-success-backdrop" role="status">
-      <div className="settings-success-card">
-        <h2>비밀번호가 변경되었습니다. 다시 로그인해 주세요.</h2>
-        <p>3초 후 로그인 화면으로 이동합니다.</p>
+    <>
+      <div inert={completion !== null}>
+        <SettingsPage
+          onBack={() => navigate(destination, { replace: true })}
+          onSaveName={(name) => authApi.updateName(name)}
+          onSavePassword={(input) => authApi.changePassword(input)}
+          hasPassword={user?.hasPassword ?? true}
+          onPasswordChanged={() => setCompletion('password')}
+          onWithdrawalCompleted={() => setCompletion('withdrawal')}
+        />
       </div>
-    </div>
+      {completion && (
+        <div className="settings-success-backdrop">
+          <div
+            className="settings-success-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="settings-completion-title"
+          >
+            <h2 id="settings-completion-title">
+              {completion === 'password' ? '비밀번호가 변경되었습니다.' : '탈퇴가 완료되었습니다.'}
+            </h2>
+            <Button autoFocus onClick={finish}>
+              확인
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 function LoginManagementRoute() {
@@ -441,7 +461,6 @@ export function AppRouter() {
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/forgot-password" element={<PasswordResetPage />} />
-      <Route path="/password-changed" element={<PasswordChangedRoute />} />
       <Route element={<RequireSession />}>
         <Route path="/upload" element={<UploadRoute />} />
         <Route path="/settings" element={<SettingsRoute />} />
