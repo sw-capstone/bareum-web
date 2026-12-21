@@ -26,7 +26,12 @@ if (!parsed.success) {
 }
 
 export type ApiCapability =
-  'email-availability' | 'email-verification' | 'email-signup' | 'auth-session' | 'google-auth';
+  | 'email-availability'
+  | 'email-verification'
+  | 'email-signup'
+  | 'auth-session'
+  | 'google-auth'
+  | 'analysis';
 
 const mergedApiCapabilities: ReadonlySet<ApiCapability> = new Set([
   'email-availability',
@@ -34,6 +39,7 @@ const mergedApiCapabilities: ReadonlySet<ApiCapability> = new Set([
   'email-signup',
   'auth-session',
   'google-auth',
+  'analysis',
 ]);
 
 export const env = {

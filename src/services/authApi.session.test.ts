@@ -20,7 +20,7 @@ const tokens = {
   expiresIn: 900,
   sessionExpiresIn: 28800,
 };
-const user = { memberId: 7, name: '김바름', email: 'name@gov.kr' };
+const user = { memberId: 7, name: '김바름', email: 'name@gov.kr', hasPassword: true };
 const agreements = { age: true, service: true, privacy: true, marketing: false };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -56,7 +56,7 @@ describe('merged auth API integration', () => {
 
     await expect(
       authApi.login({ email: user.email, password: 'Password123!', keepSignedIn: true }),
-    ).resolves.toEqual({ name: user.name, email: user.email });
+    ).resolves.toEqual({ name: user.name, email: user.email, hasPassword: true });
     const loginRequest = fetchMock.mock.calls[0]?.[1];
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`${authBase}/login/email`);
     expect(JSON.parse(String(loginRequest?.body))).toMatchObject({ keepSignedIn: false });
@@ -74,7 +74,11 @@ describe('merged auth API integration', () => {
       .mockResolvedValueOnce(json(tokens))
       .mockResolvedValueOnce(json(user));
 
-    await expect(authApi.restoreSession()).resolves.toEqual({ name: user.name, email: user.email });
+    await expect(authApi.restoreSession()).resolves.toEqual({
+      name: user.name,
+      email: user.email,
+      hasPassword: true,
+    });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       `${authBase}/csrf`,
       `${authBase}/token/renew`,
@@ -142,6 +146,7 @@ describe('merged auth API integration', () => {
     await expect(authApi.googleSignup(result.signupToken, agreements)).resolves.toEqual({
       name: user.name,
       email: user.email,
+      hasPassword: true,
     });
     expect(fetchMock.mock.calls[3]?.[0]).toBe(`${authBase}/signup/google`);
     expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
@@ -159,7 +164,7 @@ describe('merged auth API integration', () => {
 
     await expect(authApi.googleLogin('google-id-token')).resolves.toEqual({
       status: 'LOGIN',
-      user: { name: user.name, email: user.email },
+      user: { name: user.name, email: user.email, hasPassword: true },
     });
     expect(fetchMock.mock.calls[2]?.[0]).toBe(`${authBase}/me`);
     expect(new Headers(fetchMock.mock.calls[2]?.[1]?.headers).get('Authorization')).toBe(

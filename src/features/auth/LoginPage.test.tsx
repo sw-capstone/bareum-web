@@ -26,7 +26,7 @@ describe('LoginPage password field', () => {
     expect(screen.queryByRole('button', { name: '비밀번호 보기' })).not.toBeInTheDocument();
   });
 
-  it('회원가입과 비밀번호 찾기 동작을 전달한다', async () => {
+  it('회원가입과 비밀번호 찾기 진입을 제공한다', async () => {
     const onSignup = vi.fn();
     const onForgotPassword = vi.fn();
     render(
@@ -38,9 +38,9 @@ describe('LoginPage password field', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: '회원가입' }));
-    await userEvent.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
 
     expect(onSignup).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
     expect(onForgotPassword).toHaveBeenCalledOnce();
   });
 

@@ -9,6 +9,7 @@ import { useVerificationTimer } from './useVerificationTimer';
 type EmailVerificationProps = {
   mode: 'signup' | 'reset' | 'change-password';
   onVerified: (verifiedEmail: VerifiedEmail) => void;
+  onReset?: () => void;
   initialEmail?: string;
   emailLocked?: boolean;
   disabled?: boolean;
@@ -21,6 +22,7 @@ const domainOptions = ['gov.kr', 'gmail.com', 'naver.com', 'daum.net', 'hanmail.
 export function EmailVerification({
   mode,
   onVerified,
+  onReset,
   initialEmail = '',
   emailLocked = false,
   disabled = false,
@@ -57,8 +59,14 @@ export function EmailVerification({
     return controller.signal;
   };
 
-  const messageFor = (cause: unknown) =>
-    cause instanceof ApiError ? cause.message : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
+  const messageFor = (cause: unknown) => {
+    if (cause instanceof ApiError) {
+      if (cause.code === 'AUTH-0002') return '가입되지 않은 이메일입니다.';
+      if (cause.code === 'AUTH-0003') return 'Google 로그인을 이용해 주세요.';
+      return cause.message;
+    }
+    return '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
+  };
 
   const resetVerification = () => {
     setVerified(false);
@@ -68,6 +76,7 @@ export function EmailVerification({
     setError('');
     requestController.current?.abort();
     timer.stop();
+    onReset?.();
   };
 
   const sendCode = async () => {
@@ -80,13 +89,10 @@ export function EmailVerification({
     setIsSending(true);
     try {
       const signal = beginRequest();
-      if (!sent && mode !== 'change-password') {
+      if (!sent && mode === 'signup') {
         const { available } = await authApi.checkEmailAvailability(email, signal);
         if (mode === 'signup' && !available) {
           throw new ApiError('이미 가입된 이메일입니다.', 409, 'EMAIL_ALREADY_REGISTERED');
-        }
-        if (mode === 'reset' && available) {
-          throw new ApiError('가입되어 있지 않은 이메일입니다.', 404, 'EMAIL_NOT_REGISTERED');
         }
       }
       const result = sent

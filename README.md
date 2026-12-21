@@ -24,12 +24,12 @@ npm run check
 ## 백엔드 연동
 
 - 환경 변수는 `.env.example`을 참고합니다.
-- 현재 `VITE_USE_MOCK_API=true`에서는 샘플 데이터로 전체 흐름을 확인할 수 있습니다.
-- 실제 API 연동은 `.env`의 `VITE_USE_MOCK_API=false`로 전환합니다.
+- 연결이 완료된 인증·보고서·분석 API는 실제 서버를 사용합니다.
+- 로그인한 뒤 파일을 선택하면 업로드·PDF 변환이 시작되고, 분석 완료 후 결과 대시보드에서 PDF를 볼 수 있습니다.
 - 응답 데이터는 `src/services/contracts.ts`의 Zod 스키마로 런타임 검증합니다.
 - 서버 공개 계약 변경은 이 레포의 소비 코드와 함께 검토합니다. 계약 스냅샷과 동기화 자동화는 계약 운영 방식에 맞춰 관리합니다.
 - HTTP 오류는 `ApiError` 한 종류로 표준화합니다.
-- 예상 흐름: `POST /analyses` → `GET /analyses/:id` 폴링 → `GET /analyses/:id/result` → 이슈 변경/내보내기 API.
+- 보고서 흐름: 파일 선택 시 `POST /reports` → 분석 시작 시 `POST /analyses` → 상태 롱 폴링 → 완료 후 결과 대시보드에서 PDF·이슈 조회.
 
 ## 구조
 

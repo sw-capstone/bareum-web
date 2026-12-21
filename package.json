@@ -12,21 +12,24 @@
     "check": "npm run format:check && npm run lint && npm run test && npm run build",
     "preview": "vite preview",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "predev": "node scripts/copy-pdf-assets.mjs",
+    "prebuild": "node scripts/copy-pdf-assets.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.0",
     "lucide-react": "latest",
+    "pdfjs-dist": "^6.5.438",
     "react": "latest",
     "react-dom": "latest",
     "react-router-dom": "^7.9.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@eslint/js": "latest",
     "@testing-library/jest-dom": "^6.8.0",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.0",
-    "@eslint/js": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",
