@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Navigate,
   Outlet,
@@ -6,19 +6,18 @@ import {
   Routes,
   useLocation,
   useNavigate,
-  useOutletContext,
   useParams,
 } from 'react-router-dom';
 import { Header } from '../components/Header';
-import { Button, Modal } from '../components/ui';
+import { Button } from '../components/ui';
+import { env } from '../config/env';
 import { PageError, PageLoading } from '../components/AsyncState';
 import { useSession } from '../contexts/session';
 import {
+  analysisKeys,
   useAnalysisProgress,
   useAnalysisResult,
   useCancelAnalysis,
-  usePauseAnalysis,
-  useResumeAnalysis,
   useRetryAnalysis,
   useStartAnalysis,
 } from '../hooks/useAnalysis';
@@ -32,27 +31,24 @@ import { UploadPage } from '../features/upload/UploadPage';
 import { AnalysisPage, FailedPage } from '../features/analysis/AnalysisPage';
 import { ResultPage } from '../features/result/ResultPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
-import {
-  AnalysisHistoryPage,
-  LoginManagementPage,
-  ReportAnalysisHistoryPage,
-} from '../features/account/AccountPages';
+import { AnalysisHistoryPage, LoginManagementPage } from '../features/account/AccountPages';
 import {
   getRecentAnalysis,
   getAnalysisRecords,
   completeAnalysis,
   deleteAnalysisRecord,
-  deleteAnalysisReport,
   ensureAnalysisHistoryDemo,
-  groupAnalysisRecords,
   RECENT_ANALYSIS_EVENT,
   setRecentAnalysis,
   type RecentAnalysis,
 } from '../features/account/recentAnalysis';
+import { withdrawalApi } from '../services/withdrawalApi';
 import { authApi } from '../services/authApi';
-import { ApiError } from '../services/httpClient';
-import { useQueryClient } from '@tanstack/react-query';
+import { serverAnalysisApi, serverRequest } from '../services/serverAnalysisApi';
+import { ApiError, clearAccessToken } from '../services/httpClient';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { clearAnalysisSession } from '../features/account/recentAnalysis';
+import type { AnalysisProgress } from '../services/contracts';
 
 function screenFor(pathname: string): Screen {
   if (pathname.startsWith('/history')) return 'history';
@@ -76,7 +72,6 @@ function AppShell() {
   const [recentAnalysis, setRecentAnalysisState] = useState<RecentAnalysis | null>(() =>
     getRecentAnalysis(),
   );
-  const [pendingNavigation, setPendingNavigation] = useState<Screen | null>(null);
   const [logoutError, setLogoutError] = useState('');
   useEffect(() => {
     const update = () => setRecentAnalysisState(getRecentAnalysis());
@@ -84,20 +79,6 @@ function AppShell() {
     return () => window.removeEventListener(RECENT_ANALYSIS_EVENT, update);
   }, []);
   const screen = screenFor(location.pathname);
-  const id = location.pathname.split('/')[2] || 'analysis-demo';
-  const isUnfinishedResult =
-    screen === 'dashboard' && recentAnalysis?.id === id && recentAnalysis.status === 'result';
-  useEffect(() => {
-    if (!isUnfinishedResult) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isUnfinishedResult]);
-  const markRecentResult = useCallback((analysisId: string) => {
-    const next = { id: analysisId, status: 'result' as const };
-    setRecentAnalysis(next);
-    setRecentAnalysisState(getRecentAnalysis());
-  }, []);
   const moveTo = (destination: Screen) => {
     if (destination === 'settings') {
       navigate('/settings', { state: { from: location.pathname } });
@@ -128,10 +109,7 @@ function AppShell() {
         screen={screen}
         hasActiveAnalysis={recentAnalysis?.status === 'analyzing'}
         hasRecentResult={recentAnalysis?.status === 'result'}
-        onNavigate={(s) => {
-          if (isUnfinishedResult && s !== 'dashboard') setPendingNavigation(s);
-          else moveTo(s);
-        }}
+        onNavigate={moveTo}
         onLogout={async () => {
           try {
             await authApi.logout();
@@ -149,40 +127,7 @@ function AppShell() {
           {logoutError}
         </p>
       )}
-      <Outlet context={{ markRecentResult }} />
-      {pendingNavigation && (
-        <Modal
-          label="분석 결과 화면 나가기"
-          className="leave-result-modal"
-          onClose={() => setPendingNavigation(null)}
-        >
-          <div className="modal-head">
-            <div>
-              <h2>분석을 아직 완료하지 않았습니다</h2>
-              <p>수정 끝내기 전에는 분석 기록에 저장되지 않습니다.</p>
-            </div>
-          </div>
-          <div className="leave-result-note">
-            현재 분석 결과는 임시로 보관됩니다. 계정 메뉴의 분석 결과보기를 통해 돌아와 작업을
-            계속할 수 있습니다.
-          </div>
-          <div className="modal-actions">
-            <Button variant="secondary" onClick={() => setPendingNavigation(null)}>
-              분석 결과로 돌아가기
-            </Button>
-            <Button
-              variant="tertiary"
-              onClick={() => {
-                const destination = pendingNavigation;
-                setPendingNavigation(null);
-                moveTo(destination);
-              }}
-            >
-              완료하지 않고 나가기
-            </Button>
-          </div>
-        </Modal>
-      )}
+      <Outlet />
     </>
   );
 }
@@ -201,7 +146,6 @@ function LoginRoute() {
   if (user) return <Navigate to="/upload" replace />;
   return (
     <LoginPage
-      onForgotPassword={() => navigate('/forgot-password')}
       onLogin={async (credentials) => {
         const user = await authApi.login(credentials);
         clearAnalysisSession();
@@ -224,6 +168,7 @@ function LoginRoute() {
         navigate('/upload');
       }}
       onSignup={() => navigate('/signup')}
+      onForgotPassword={() => navigate('/forgot-password')}
     />
   );
 }
@@ -253,18 +198,35 @@ function AnalysisRoute() {
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const progress = useAnalysisProgress(id);
   const cancel = useCancelAnalysis();
-  const pause = usePauseAnalysis();
-  const resume = useResumeAnalysis();
   useEffect(() => {
-    if (!isCancelDialogOpen && progress.data?.status === 'completed')
+    if (
+      !isCancelDialogOpen &&
+      (progress.data?.status === 'completed' || progress.data?.status === 'report_failed')
+    ) {
+      if (!env.hasApiCapability('analysis'))
+        completeAnalysis({
+          id,
+          title: progress.data.title ?? progress.data.filename ?? '분석 보고서',
+          filename: progress.data.filename ?? '분석 보고서',
+          completedAt: new Date().toISOString(),
+        });
+      setRecentAnalysis({ id, status: 'result' });
       navigate(`/analyses/${id}/result`, { replace: true });
+    }
     if (
       !isCancelDialogOpen &&
       (progress.data?.status === 'partial_failed' || progress.data?.status === 'failed')
     )
       navigate(`/analyses/${id}/failed`, { replace: true });
     if (progress.data?.status === 'canceled') navigate('/upload', { replace: true });
-  }, [id, isCancelDialogOpen, navigate, progress.data?.status]);
+  }, [
+    id,
+    isCancelDialogOpen,
+    navigate,
+    progress.data?.status,
+    progress.data?.title,
+    progress.data?.filename,
+  ]);
   if (progress.isError) return <PageError onRetry={() => progress.refetch()} />;
   const analysis = progress.data ?? {
     status: 'queued' as const,
@@ -272,7 +234,8 @@ function AnalysisRoute() {
     step: '분석 요청을 접수하고 있습니다',
   };
   const cancelError = cancel.error
-    ? cancel.error instanceof ApiError && cancel.error.code === 'ANALYSIS_ALREADY_COMPLETED'
+    ? cancel.error instanceof ApiError &&
+      ['ANALYSIS_ALREADY_COMPLETED', 'ANALYSIS-0004'].includes(cancel.error.code ?? '')
       ? '분석이 이미 완료되어 취소할 수 없습니다.'
       : '분석 취소 요청을 처리하지 못했습니다. 다시 시도해 주세요.'
     : undefined;
@@ -281,13 +244,7 @@ function AnalysisRoute() {
       analysis={analysis}
       cancelPending={cancel.isPending}
       cancelError={cancelError}
-      pausePending={pause.isPending}
-      pauseError={pause.isError ? '분석을 일시 정지하지 못했습니다.' : undefined}
-      resumePending={resume.isPending}
-      resumeError={resume.isError ? '분석을 다시 시작하지 못했습니다.' : undefined}
       onCancelDialogChange={setIsCancelDialogOpen}
-      onPause={() => pause.mutate(id)}
-      onResume={() => resume.mutate(id)}
       onViewResult={() => navigate(`/analyses/${id}/result`)}
       onCancel={() =>
         cancel.mutate(id, {
@@ -308,6 +265,7 @@ function FailureRoute() {
     <FailedPage
       analysis={progress.data}
       retryPending={retry.isPending}
+      retryError={retry.isError}
       onRetry={() =>
         retry.mutate(id, {
           onSuccess: ({ analysisId }) => navigate(`/analyses/${analysisId}`, { replace: true }),
@@ -319,12 +277,63 @@ function FailureRoute() {
   );
 }
 function SettingsRoute() {
+  const { user, logout } = useSession();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const destination = from && !from.startsWith('/settings') ? from : '/upload';
 
-  return <SettingsPage onBack={() => navigate(destination, { replace: true })} />;
+  const [completion, setCompletion] = useState<'password' | 'withdrawal' | null>(null);
+  const finished = useRef(false);
+  const finish = useCallback(() => {
+    if (finished.current) return;
+    finished.current = true;
+    clearAccessToken();
+    queryClient.clear();
+    clearAnalysisSession();
+    logout();
+    navigate('/login', { replace: true });
+  }, [logout, navigate, queryClient]);
+
+  useEffect(() => {
+    if (!completion) return;
+    const timer = window.setTimeout(finish, 3000);
+    return () => window.clearTimeout(timer);
+  }, [completion, finish]);
+
+  return (
+    <>
+      <div inert={completion !== null}>
+        <SettingsPage
+          onBack={() => navigate(destination, { replace: true })}
+          onSaveName={(name) => authApi.updateName(name)}
+          onSavePassword={(input) => authApi.changePassword(input)}
+          hasPassword={user?.hasPassword ?? true}
+          onPasswordChanged={() => setCompletion('password')}
+          withdrawal={env.hasApiCapability('auth-session') ? withdrawalApi : undefined}
+          onWithdrawalCompleted={() => setCompletion('withdrawal')}
+        />
+      </div>
+      {completion && (
+        <div className="settings-success-backdrop">
+          <div
+            className="settings-success-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="settings-completion-title"
+          >
+            <h2 id="settings-completion-title">
+              {completion === 'password' ? '비밀번호가 변경되었습니다.' : '탈퇴가 완료되었습니다.'}
+            </h2>
+            <Button autoFocus onClick={finish}>
+              확인
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 function LoginManagementRoute() {
   const navigate = useNavigate();
@@ -334,33 +343,76 @@ function LoginManagementRoute() {
   return <LoginManagementPage onBack={() => navigate(destination, { replace: true })} />;
 }
 function HistoryRoute() {
+  return env.hasApiCapability('analysis') ? <LiveHistoryRoute /> : <PreviewHistoryRoute />;
+}
+function LiveHistoryRoute() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [keyword, setKeyword] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(keyword.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+  const query = useQuery({
+    queryKey: ['result-reports', search, page],
+    queryFn: ({ signal }) => serverAnalysisApi.history(search, page, signal),
+  });
+  if (query.data && page > Math.max(1, query.data.totalPages))
+    setPage(Math.max(1, query.data.totalPages));
+  return (
+    <>
+      {query.isError && <PageError onRetry={() => query.refetch()} />}
+      {query.isFetching && (
+        <p className="page" role="status">
+          분석 기록을 불러오고 있습니다.
+        </p>
+      )}
+      <AnalysisHistoryPage
+        records={(query.data?.items ?? []).map((item) => ({
+          id: item.resultReportId,
+          analysisId: item.analysisId,
+          reportId: item.reportId,
+          title: item.filename,
+          displayTitle: item.filename,
+          filename: item.filename,
+          completedAt: item.generatedAt,
+        }))}
+        onSearch={setKeyword}
+        pagination={{ page, totalPages: query.data?.totalPages ?? 0, onChange: setPage }}
+        onOpen={(record) => {
+          setRecentAnalysis({
+            id: record.analysisId!,
+            status: 'result',
+            filename: record.filename,
+            reportId: record.reportId,
+          });
+          navigate(`/analyses/${record.analysisId}/result?report=1`);
+        }}
+        onDelete={async (record) => {
+          await serverRequest(`/reports/${record.reportId}`, { method: 'DELETE' });
+          await queryClient.invalidateQueries({ queryKey: ['result-reports'] });
+          queryClient.removeQueries({ queryKey: analysisKeys.all });
+          const recent = getRecentAnalysis();
+          if (recent?.id === record.analysisId || recent?.reportId === record.reportId)
+            clearAnalysisSession();
+        }}
+      />
+    </>
+  );
+}
+function PreviewHistoryRoute() {
   const [records, setRecords] = useState(() => {
     ensureAnalysisHistoryDemo();
     return getAnalysisRecords();
   });
-  const folders = groupAnalysisRecords(records);
   return (
     <AnalysisHistoryPage
-      folders={folders}
-      onOpen={(folder) => navigate(`/history/${folder.id}`)}
-      onDelete={(folder) => {
-        deleteAnalysisReport(folder.id);
-        setRecords(getAnalysisRecords());
-      }}
-    />
-  );
-}
-function ReportHistoryRoute() {
-  const navigate = useNavigate();
-  const { reportId = '' } = useParams();
-  const [records, setRecords] = useState(() => getAnalysisRecords());
-  const folder = groupAnalysisRecords(records).find((item) => item.id === reportId);
-  if (!folder) return <Navigate to="/history" replace />;
-  return (
-    <ReportAnalysisHistoryPage
-      folder={folder}
-      onBack={() => navigate('/history')}
+      records={records}
       onDelete={(record) => {
         deleteAnalysisRecord(record.id);
         setRecords(getAnalysisRecords());
@@ -369,29 +421,37 @@ function ReportHistoryRoute() {
   );
 }
 function ResultRoute() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const retry = useRetryAnalysis();
   const { id = '' } = useParams();
-  const { markRecentResult } = useOutletContext<{
-    markRecentResult: (analysisId: string) => void;
-  }>();
+  const queryClient = useQueryClient();
   const query = useAnalysisResult(id);
-  useEffect(() => {
-    markRecentResult(id);
-  }, [id, markRecentResult]);
+  const progress = queryClient.getQueryData<AnalysisProgress>(analysisKeys.progress(id));
+  const reportGenerationFailed =
+    query.data?.reportGenerationFailed ||
+    (progress?.checks?.some(
+      (check) => check.id === 'report-generation' && check.status === 'failed',
+    ) ??
+      false);
   if (query.isLoading) return <PageLoading label="분석 결과를 불러오고 있습니다" />;
   if (query.isError || !query.data) return <PageError onRetry={() => query.refetch()} />;
   return (
     <ResultPage
       key={id}
       result={query.data}
-      analysisId={id}
-      onFinish={() =>
-        completeAnalysis({
-          id,
-          title: query.data.title,
-          filename: query.data.filename,
-          completedAt: new Date().toISOString(),
+      reportGenerationFailed={reportGenerationFailed}
+      openReportInitially={new URLSearchParams(location.search).get('report') === '1'}
+      onRetryReport={() =>
+        retry.mutate(id, {
+          onSuccess: ({ analysisId }) => {
+            setRecentAnalysis({ id: analysisId, status: 'analyzing' });
+            navigate(`/analyses/${analysisId}`);
+          },
         })
       }
+      retryPending={retry.isPending}
+      retryError={retry.isError}
     />
   );
 }
@@ -408,7 +468,7 @@ export function AppRouter() {
         <Route path="/settings" element={<SettingsRoute />} />
         <Route path="/settings/login-management" element={<LoginManagementRoute />} />
         <Route path="/history" element={<HistoryRoute />} />
-        <Route path="/history/:reportId" element={<ReportHistoryRoute />} />
+        <Route path="/history/:reportId" element={<Navigate to="/history" replace />} />
         <Route path="/analyses/:id" element={<AnalysisRoute />} />
         <Route path="/analyses/:id/failed" element={<FailureRoute />} />
         <Route path="/analyses/:id/result" element={<ResultRoute />} />

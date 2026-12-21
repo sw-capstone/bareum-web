@@ -24,12 +24,12 @@ type LoginPageProps = {
     password: string;
     keepSignedIn: boolean;
   }) => Promise<void>;
-  onForgotPassword?: () => void;
   onSignup?: () => void;
+  onForgotPassword?: () => void;
   onGoogleLogin?: (idToken: string) => Promise<void>;
 };
 
-export function LoginPage({ onLogin, onForgotPassword, onSignup, onGoogleLogin }: LoginPageProps) {
+export function LoginPage({ onLogin, onSignup, onGoogleLogin, onForgotPassword }: LoginPageProps) {
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
   const [showPassword, setShowPassword] = useState(false);
