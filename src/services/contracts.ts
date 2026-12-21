@@ -272,3 +272,8 @@ export const serverReportSchema = z.object({
     })
     .nullable(),
 });
+
+export const withdrawalNonceSchema = z.object({
+  nonce: z.string().min(1),
+  expiresIn: z.number().int().positive(),
+});

@@ -2049,6 +2049,9 @@ svg {
   align-items: end;
   gap: 16px 12px;
 }
+.settings-withdrawal-code > .verification-code-input input {
+  padding-right: 60px;
+}
 .settings-withdrawal-verification > .button {
   min-height: 44px;
 }
