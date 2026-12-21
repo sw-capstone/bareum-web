@@ -42,6 +42,7 @@ import {
   setRecentAnalysis,
   type RecentAnalysis,
 } from '../features/account/recentAnalysis';
+import { withdrawalApi } from '../services/withdrawalApi';
 import { authApi } from '../services/authApi';
 import { serverAnalysisApi, serverRequest } from '../services/serverAnalysisApi';
 import { ApiError, clearAccessToken } from '../services/httpClient';
@@ -310,6 +311,7 @@ function SettingsRoute() {
           onSavePassword={(input) => authApi.changePassword(input)}
           hasPassword={user?.hasPassword ?? true}
           onPasswordChanged={() => setCompletion('password')}
+          withdrawal={env.hasApiCapability('auth-session') ? withdrawalApi : undefined}
           onWithdrawalCompleted={() => setCompletion('withdrawal')}
         />
       </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, KeyRound, Link2, ShieldCheck, Trash2 } from 'lucide-react';
 import { Button, Modal } from '../../components/ui';
 import { useSession } from '../../contexts/session';
@@ -7,7 +7,11 @@ import type { VerifiedEmail } from '../../services/authApi';
 import { ApiError } from '../../services/httpClient';
 import { EmailVerification } from '../auth/EmailVerification';
 import { PasswordFields } from '../auth/PasswordFields';
-import { isValidPassword } from '../auth/authValidation';
+import { env } from '../../config/env';
+import type { WithdrawalProof, withdrawalApi } from '../../services/withdrawalApi';
+import { GoogleLoginButton } from '../auth/GoogleLoginButton';
+import { useVerificationTimer } from '../auth/useVerificationTimer';
+import { formatRemainingTime, isValidPassword } from '../auth/authValidation';
 
 type SettingsPageProps = {
   onBack: () => void;
@@ -15,12 +19,7 @@ type SettingsPageProps = {
   onSavePassword?: (input: { password: string; verificationToken: string }) => Promise<void>;
   hasPassword?: boolean;
   onPasswordChanged?: () => void;
-  withdrawal?: {
-    sendEmail: () => Promise<void>;
-    verifyEmail: (code: string) => Promise<void>;
-    verifyGoogle: () => Promise<void>;
-    withdraw: () => Promise<'completed' | 'blocked'>;
-  };
+  withdrawal?: typeof withdrawalApi;
   onWithdrawalCompleted?: () => void;
 };
 
@@ -302,21 +301,50 @@ function WithdrawalSection({
 }) {
   const [code, setCode] = useState('');
   const [emailSent, setEmailSent] = useState(false);
-  const [verified, setVerified] = useState(false);
+  const [proof, setProof] = useState<WithdrawalProof | null>(null);
+  const [nonce, setNonce] = useState('');
+  const [expiresAt, setExpiresAt] = useState(0);
+  const timer = useVerificationTimer();
+  const controller = useRef<AbortController | null>(null);
+  const verified = proof !== null && timer.remainingSeconds > 0;
+  useEffect(() => () => controller.current?.abort(), []);
+  const startTimer = (seconds: number) => {
+    setExpiresAt(Date.now() + seconds * 1000);
+    timer.start(seconds);
+  };
+  const resetProof = () => {
+    setProof(null);
+    setNonce('');
+    setCode('');
+    setEmailSent(false);
+    timer.stop();
+  };
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [blocked, setBlocked] = useState(false);
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (controller.current) return;
+    const request = new AbortController();
+    controller.current = request;
     setPending(true);
     setError('');
     try {
-      await action();
+      await action(request.signal);
     } catch (cause) {
-      setError(actionError(cause, '요청을 처리하지 못했습니다. 다시 시도해 주세요.'));
+      if (request.signal.aborted) return;
+      if (
+        cause instanceof ApiError &&
+        ['MEMBER-0003', 'AUTH-0007', 'AUTH-0013', 'AUTH-0008'].includes(cause.code ?? '')
+      ) {
+        resetProof();
+        setConfirming(false);
+      }
+      setError(withdrawalError(cause));
     } finally {
-      setPending(false);
+      controller.current = null;
+      if (!request.signal.aborted) setPending(false);
     }
   };
 
@@ -343,11 +371,13 @@ function WithdrawalSection({
             disabled={!actions || pending || verified}
             onClick={() => {
               if (!actions) return;
-              void run(async () => {
-                await actions.sendEmail();
-                setEmailSent(true);
-                setVerified(false);
+              void run(async (signal) => {
+                setProof(null);
                 setCode('');
+                timer.stop();
+                const delivery = await actions.sendEmail(emailSent, signal);
+                setEmailSent(true);
+                startTimer(delivery.expiresIn);
               });
             }}
           >
@@ -355,24 +385,40 @@ function WithdrawalSection({
           </Button>
           <label className="settings-field settings-withdrawal-code">
             <span>인증번호</span>
-            <input
-              inputMode="numeric"
-              maxLength={6}
-              placeholder="인증번호 입력"
-              value={code}
-              disabled={!emailSent || verified || pending}
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-            />
+            <span className="verification-code-input">
+              <input
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="인증번호 입력"
+                value={code}
+                disabled={!emailSent || !timer.remainingSeconds || verified || pending}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+              />
+              {emailSent && !proof && (
+                <span className="verification-timer" aria-label="인증 제한 시간">
+                  {formatRemainingTime(timer.remainingSeconds)}
+                </span>
+              )}
+            </span>
           </label>
           <Button
             type="button"
             variant="secondary"
-            disabled={!actions || !emailSent || code.length !== 6 || verified || pending}
+            disabled={
+              !actions ||
+              !emailSent ||
+              !timer.remainingSeconds ||
+              code.length !== 6 ||
+              verified ||
+              pending
+            }
             onClick={() => {
               if (!actions) return;
-              void run(async () => {
-                await actions.verifyEmail(code);
-                setVerified(true);
+              void run(async (signal) => {
+                const result = await actions.verifyEmail(code, signal);
+                setProof({ verificationToken: result.verificationToken });
+                setCode('');
+                startTimer(result.expiresIn);
               });
             }}
           >
@@ -380,27 +426,49 @@ function WithdrawalSection({
           </Button>
         </div>
       ) : (
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={!actions || pending || verified}
-          onClick={() => {
-            if (!actions) return;
-            void run(async () => {
-              await actions.verifyGoogle();
-              setVerified(true);
-            });
-          }}
-        >
-          Google 계정 재인증
-        </Button>
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!actions || pending || verified || !env.googleIdentityConfigured}
+            onClick={() => {
+              if (!actions) return;
+              resetProof();
+              void run(async (signal) => {
+                const result = await actions.verifyGoogle(signal);
+                setNonce(result.nonce);
+                startTimer(result.expiresIn);
+              });
+            }}
+          >
+            {nonce ? 'Google 재인증 다시 시작' : 'Google 계정 재인증'}
+          </Button>
+          {nonce && timer.remainingSeconds > 0 && !verified && (
+            <GoogleLoginButton
+              nonce={nonce}
+              onCredential={(idToken) => {
+                if (Date.now() < expiresAt) setProof({ idToken });
+              }}
+            />
+          )}
+        </div>
+      )}
+      {(nonce || (emailSent && timer.remainingSeconds === 0)) && !verified && (
+        <p className="settings-feedback" role="status">
+          {timer.remainingSeconds > 0
+            ? `인증 남은 시간 ${formatRemainingTime(timer.remainingSeconds)}`
+            : '인증 시간이 만료되었습니다. 다시 인증해 주세요.'}
+        </p>
+      )}
+      {proof && !verified && !emailSent && !nonce && (
+        <p className="settings-feedback">인증 시간이 만료되었습니다. 다시 인증해 주세요.</p>
       )}
       {verified && (
         <p className="form-success settings-feedback" role="status">
           본인 확인이 완료되었습니다.
         </p>
       )}
-      {error && (
+      {error && !confirming && (
         <p className="form-error settings-feedback" role="alert">
           {error}
         </p>
@@ -432,9 +500,9 @@ function WithdrawalSection({
               </p>
             </div>
           </div>
-          {error && (
+          {(error || (!verified && !pending)) && (
             <p className="form-error settings-withdrawal-modal-error" role="alert">
-              {error}
+              {error || '인증 시간이 만료되었습니다. 취소한 뒤 다시 인증해 주세요.'}
             </p>
           )}
           <div className="modal-actions">
@@ -449,16 +517,17 @@ function WithdrawalSection({
             <Button
               type="button"
               variant="danger"
-              disabled={pending}
+              disabled={pending || !verified}
               onClick={() => {
-                if (!actions) return;
-                void run(async () => {
-                  const result = await actions.withdraw();
+                if (!actions || !proof || Date.now() >= expiresAt) return;
+                void run(async (signal) => {
+                  const result = await actions.withdraw(proof, signal);
                   setConfirming(false);
                   if (result === 'blocked') {
                     setBlocked(true);
                     return;
                   }
+                  resetProof();
                   onCompleted?.();
                 });
               }}
@@ -484,5 +553,33 @@ function WithdrawalSection({
         </Modal>
       )}
     </section>
+  );
+}
+
+function withdrawalError(cause: unknown) {
+  if (!(cause instanceof ApiError)) {
+    return cause instanceof Error && cause.message.startsWith('인증 메일')
+      ? cause.message
+      : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
+  }
+  const messages: Record<string, string> = {
+    'AUTH-0007': '유효하지 않은 이메일 인증입니다. 다시 인증해 주세요.',
+    'AUTH-0008': '인증번호가 만료되었습니다. 다시 발송해 주세요.',
+    'AUTH-0009': '인증번호가 일치하지 않습니다.',
+    'AUTH-0011': '이미 인증된 요청입니다. 새 인증번호를 받아 주세요.',
+    'AUTH-0013': '이메일 인증이 만료되었습니다. 다시 인증해 주세요.',
+    'AUTH-0015': 'Google 계정으로 다시 인증해 주세요.',
+    'AUTH-0018': '회원 탈퇴 요청에 접근할 권한이 없습니다.',
+    'AUTH-0025': 'Google 인증을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    'AUTH-0026': 'Google 인증을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    'MEMBER-0003':
+      '계정 유형을 확인하고, Google 전용 계정은 연결된 Google 계정으로 다시 인증해 주세요.',
+  };
+  if (cause.status === 429) return '인증 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+  return (
+    messages[cause.code ?? ''] ??
+    (cause.status >= 500
+      ? '잠시 후 다시 시도해 주세요.'
+      : actionError(cause, '요청을 처리하지 못했습니다.'))
   );
 }

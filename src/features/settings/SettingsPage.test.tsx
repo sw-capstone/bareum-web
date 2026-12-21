@@ -17,12 +17,7 @@ function TestPage({
 }: {
   onSaveName?: (name: string) => Promise<User>;
   hasPassword?: boolean;
-  withdrawal?: {
-    sendEmail: () => Promise<void>;
-    verifyEmail: (code: string) => Promise<void>;
-    verifyGoogle: () => Promise<void>;
-    withdraw: () => Promise<'completed' | 'blocked'>;
-  };
+  withdrawal?: React.ComponentProps<typeof SettingsPage>['withdrawal'];
   onWithdrawalCompleted?: () => void;
 }) {
   const [user, setUser] = useState<User>(initialUser);
@@ -113,15 +108,17 @@ describe('SettingsPage', () => {
     const withdraw = vi.fn().mockResolvedValueOnce('blocked').mockResolvedValueOnce('completed');
     const completed = vi.fn();
     const actions = {
-      sendEmail: vi.fn().mockResolvedValue(undefined),
-      verifyEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmail: vi.fn().mockResolvedValue({ expiresIn: 60 }),
+      verifyEmail: vi.fn().mockResolvedValue({ verificationToken: 'proof', expiresIn: 60 }),
       verifyGoogle: vi.fn().mockResolvedValue(undefined),
       withdraw,
     };
     render(<TestPage hasPassword withdrawal={actions} onWithdrawalCompleted={completed} />);
     const section = screen.getByRole('heading', { name: '회원 탈퇴' }).closest('section')!;
     await interaction.click(within(section).getByRole('button', { name: '메일 전송' }));
-    await interaction.type(within(section).getByPlaceholderText('인증번호 입력'), '123456');
+    const codeInput = within(section).getByPlaceholderText('인증번호 입력');
+    await waitFor(() => expect(codeInput).toBeEnabled());
+    await interaction.type(codeInput, '012345');
     await interaction.click(within(section).getByRole('button', { name: '인증확인' }));
     await waitFor(() =>
       expect(within(section).getByRole('button', { name: '탈퇴하기' })).toBeEnabled(),
@@ -143,7 +140,7 @@ describe('SettingsPage', () => {
       }),
     );
     await waitFor(() => expect(completed).toHaveBeenCalledOnce());
-    expect(actions.verifyEmail).toHaveBeenCalledWith('123456');
+    expect(actions.verifyEmail).toHaveBeenCalledWith('012345', expect.any(AbortSignal));
     expect(withdraw).toHaveBeenCalledTimes(2);
   });
 });

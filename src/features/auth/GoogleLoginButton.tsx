@@ -6,6 +6,7 @@ type GoogleIdentity = {
     id: {
       initialize: (options: {
         client_id: string;
+        nonce?: string;
         callback: (response: { credential?: string }) => void;
       }) => void;
       renderButton: (
@@ -49,7 +50,13 @@ function loadGoogleIdentity() {
   return scriptPromise;
 }
 
-export function GoogleLoginButton({ onCredential }: { onCredential: (idToken: string) => void }) {
+export function GoogleLoginButton({
+  onCredential,
+  nonce,
+}: {
+  onCredential: (idToken: string) => void;
+  nonce?: string;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const callback = useRef(onCredential);
   const [error, setError] = useState('');
@@ -66,6 +73,7 @@ export function GoogleLoginButton({ onCredential }: { onCredential: (idToken: st
         container.current.replaceChildren();
         window.google.accounts.id.initialize({
           client_id: env.googleClientId,
+          ...(nonce ? { nonce } : {}),
           callback: ({ credential }) => {
             if (active && credential) callback.current(credential);
           },
@@ -85,7 +93,7 @@ export function GoogleLoginButton({ onCredential }: { onCredential: (idToken: st
     return () => {
       active = false;
     };
-  }, []);
+  }, [nonce]);
 
   return (
     <>
